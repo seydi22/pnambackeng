@@ -566,7 +566,9 @@ router.post(
             }
 
             // Matrice MSISDN au moment de l'envoi. Elle est stockee, pas injectee dans le SOAP.
-            const commissionMatrix = await buildCommissionMatrix(merchant.agentRecruteurId);
+            const commissionMatrix = await buildCommissionMatrix(merchant.agentRecruteurId, {
+                taille: merchant.taille,
+            });
 
             // Verrouillage atomique (anti double-clic / anti double requêtes concurrentes)
             // IMPORTANT: empêche la création de plusieurs TopOrg pour un même marchand.
@@ -749,6 +751,11 @@ router.post(
                         organizationTypeValue,
                         contactTypeValue,
                         contactFirstNameValue,
+                        promotionAam1Value: merchant.commissionMatrix?.aam1?.msisdn || '',
+                        promotionAam2Value: merchant.commissionMatrix?.aam2?.msisdn || '',
+                        promotionSamValue: merchant.commissionMatrix?.sam?.msisdn || '',
+                        promotionCamValue: merchant.commissionMatrix?.cam?.msisdn || '',
+                        promotionPamValue: merchant.commissionMatrix?.pam?.msisdn || '',
                         remark,
                     },
                 });

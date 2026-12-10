@@ -139,6 +139,11 @@ function buildCreateTopOrgXml({
   organizationTypeValue,
   contactTypeValue,
   contactFirstNameValue,
+  promotionAam1Value = '',
+  promotionAam2Value = '',
+  promotionSamValue = '',
+  promotionCamValue = '',
+  promotionPamValue = '',
   remark = '',
   version = '1.0',
 }) {
@@ -221,6 +226,26 @@ function buildCreateTopOrgXml({
             <req:AddField>
               <com:KYCName>[KYC][Contact Details][Preferred Notification Language]</com:KYCName>
               <com:KYCValue>${escapeXml(preferredNotificationLanguage)}</com:KYCValue>
+            </req:AddField>
+            <req:AddField>
+              <com:KYCName>[KYC][Promotion][AAM1]</com:KYCName>
+              <com:KYCValue>${escapeXml(promotionAam1Value)}</com:KYCValue>
+            </req:AddField>
+            <req:AddField>
+              <com:KYCName>[KYC][Promotion][AAM2]</com:KYCName>
+              <com:KYCValue>${escapeXml(promotionAam2Value)}</com:KYCValue>
+            </req:AddField>
+            <req:AddField>
+              <com:KYCName>[KYC][Promotion][SAM]</com:KYCName>
+              <com:KYCValue>${escapeXml(promotionSamValue)}</com:KYCValue>
+            </req:AddField>
+            <req:AddField>
+              <com:KYCName>[KYC][Promotion][CAM]</com:KYCName>
+              <com:KYCValue>${escapeXml(promotionCamValue)}</com:KYCValue>
+            </req:AddField>
+            <req:AddField>
+              <com:KYCName>[KYC][Promotion][PAM]</com:KYCName>
+              <com:KYCValue>${escapeXml(promotionPamValue)}</com:KYCValue>
             </req:AddField>
           </req:SimpleKYCUpdateData>
           <req:UpdateProductsData>
@@ -770,6 +795,7 @@ async function cpsSyncQueryOrgTxn({ url, payload }) {
 }
 
 module.exports = {
+  buildCreateTopOrgXml,
   cpsCreateTopOrg,
   cpsCreateOrgOperator,
   cpsQueryOrgOperatorInfo,

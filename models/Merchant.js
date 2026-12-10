@@ -100,7 +100,7 @@ const merchantSchema = new mongoose.Schema({
     /**
      * Matrice MSISDN prete a partir vers Moov (membre 1, membre 2, SAM, CAM, PAM).
      * Figee a l'arrivee en validation finale, rafraichie au moment de l'appel CPS.
-     * Non injectee dans CreateTopOrg tant que Moov n'a pas nomme les champs.
+     * Transmise aux champs KYC Promotion correspondants dans CreateTopOrg.
      */
     commissionMatrix: {
         capturedAt: { type: Date },

@@ -1565,6 +1565,7 @@ router.get(
                 return res.status(403).json({ msg: 'Acces refuse a ce marchand.' });
             }
 
+            await merchant.populate('agentRecruteurId', 'matricule nom prenom');
             res.json(merchant);
         } catch (err) {
             console.error(err.message);

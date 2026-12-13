@@ -1,7 +1,10 @@
+const fs = require('fs');
+const path = require('path');
 const sharp = require('sharp');
 const Merchant = require('../models/Merchant');
 const EmpreinteImage = require('../models/EmpreinteImage');
 const AlerteFraude = require('../models/AlerteFraude');
+const { uploadDirectory } = require('./imageStorage');
 
 const SEUIL = 85;
 const KIND_LABEL = {
@@ -43,7 +46,27 @@ async function hashBuffer(buffer, portrait) {
     return bits;
 }
 
-async function download(url) {
+function fichierLocal(url) {
+    const brut = String(url || '');
+    let pathname = brut;
+    try {
+        pathname = new URL(brut).pathname;
+    } catch (err) {
+        pathname = brut;
+    }
+    if (!/\/uploads\//i.test(pathname)) return null;
+    const name = path.basename(pathname);
+    if (!name || !/^[\w.-]+$/.test(name)) return null;
+    const dir = path.resolve(uploadDirectory());
+    const full = path.resolve(dir, name);
+    if (full !== path.join(dir, name)) return null;
+    if (!fs.existsSync(full)) return null;
+    return full;
+}
+
+async function lireImage(url) {
+    const local = fichierLocal(url);
+    if (local) return fs.promises.readFile(local);
     const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw new Error(`Image inaccessible (${response.status})`);
     return Buffer.from(await response.arrayBuffer());
@@ -70,7 +93,7 @@ async function empreindre(merchant) {
         const existing = await EmpreinteImage.findOne({ merchantId: merchant._id, kind, url }).select('_id');
         if (existing) continue;
         try {
-            if (!bufferCache.has(url)) bufferCache.set(url, await download(url));
+            if (!bufferCache.has(url)) bufferCache.set(url, await lireImage(url));
             const bits = await hashBuffer(bufferCache.get(url), portrait);
             if (bits) await sauverEmpreinte(merchant._id, kind, url, bits);
         } catch (err) {
@@ -88,6 +111,37 @@ async function completerManquantes(limit) {
     for (const merchant of merchants) {
         await empreindre(merchant);
     }
+    return merchants.length;
+}
+
+async function rapprocherKind(kind) {
+    const lignes = await EmpreinteImage.find({ kind }).select('merchantId bits').lean();
+    const portraits = kind === 'piece'
+        ? await EmpreinteImage.find({ kind: 'portrait' }).select('merchantId bits').lean()
+        : [];
+    const portraitParMerchant = new Map(portraits.map((item) => [String(item.merchantId), item.bits]));
+    for (let i = 0; i < lignes.length; i += 1) {
+        for (let j = i + 1; j < lignes.length; j += 1) {
+            let valeur = scoreBits(lignes[i].bits, lignes[j].bits);
+            if (kind === 'piece') {
+                valeur = Math.max(
+                    valeur,
+                    scoreBits(
+                        portraitParMerchant.get(String(lignes[i].merchantId)) || '',
+                        portraitParMerchant.get(String(lignes[j].merchantId)) || ''
+                    )
+                );
+            }
+            if (valeur < SEUIL) continue;
+            const [bitsA, bitsB] = [lignes[i].bits, lignes[j].bits].sort();
+            await poserAlerte(lignes[i].merchantId, lignes[j].merchantId, kind, valeur, bitsA, bitsB);
+        }
+    }
+}
+
+async function rapprocher() {
+    await rapprocherKind('enseigne');
+    await rapprocherKind('piece');
 }
 
 function pairIds(a, b) {
@@ -259,7 +313,13 @@ async function ecarter(id) {
 }
 
 setImmediate(() => {
-    completerManquantes(20).catch((err) => console.error('Anti-fraude:', err.message));
+    (async () => {
+        for (let passe = 0; passe < 30; passe += 1) {
+            const traites = await completerManquantes(20);
+            if (!traites) break;
+        }
+        await rapprocher();
+    })().catch((err) => console.error('Anti-fraude:', err.message));
 });
 
 module.exports = {

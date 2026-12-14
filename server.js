@@ -116,6 +116,7 @@ app.use('/api/positions', require('./routes/positionRoutes'));
 app.use('/api/materiels', require('./routes/materielRoutes'));
 app.use('/api/alertes-fraude', require('./routes/fraudeRoutes'));
 app.use('/api/direction', require('./routes/directionRoutes'));
+app.use('/api/objectifs', require('./routes/objectifRoutes'));
 app.use('/api/portal-users', require('./routes/portalUserRoutes'));
 
 app.get('/api/performance/export', (req, res) => {

@@ -2,6 +2,7 @@ const Merchant = require('../models/Merchant');
 const Agent = require('../models/Agent');
 const Eam = require('../models/Eam');
 const Pam = require('../models/Pam');
+const objectifs = require('./objectifService');
 
 const SEUIL_HEURES = 24;
 const SEUIL_MS = SEUIL_HEURES * 60 * 60 * 1000;
@@ -264,7 +265,10 @@ async function build(query) {
     });
 
     const wilayaLabels = new Map([...wilayaCounts.keys()].map((key) => [key, key]));
-    const blocage = await blocages();
+    const [blocage, suivi] = await Promise.all([
+        blocages(),
+        objectifs.suivis(end),
+    ]);
 
     return {
         periode: { debut: start.toISOString(), fin: end.toISOString() },
@@ -279,6 +283,7 @@ async function build(query) {
         blocages: blocage,
         pam: rowsOf(pamCounts, pamLabels).filter((row) => row.nom !== 'Non rattaché' || row.enroles || row.crees || row.livres),
         wilayas: rowsOf(wilayaCounts, wilayaLabels),
+        objectifs: suivi,
     };
 }
 

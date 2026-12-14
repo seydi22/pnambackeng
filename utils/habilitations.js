@@ -26,6 +26,8 @@ const KEYS = new Set(HABILITATIONS.map((item) => item.key));
 
 const RULES = [
     ['GET', /^\/api\/logs\/?$/, ['dashboard']],
+    ['GET', /^\/api\/direction\/export\/?$/, ['direction', 'dashboard']],
+    ['GET', /^\/api\/direction\/pam\/[a-f0-9]{24}$/i, ['direction', 'dashboard']],
     ['GET', /^\/api\/direction\/?$/, ['direction', 'dashboard']],
     ['GET', /^\/api\/objectifs\/?$/, ['direction', 'dashboard', 'parametres']],
     ['PUT', /^\/api\/objectifs\/?$/, ['parametres']],

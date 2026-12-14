@@ -3,6 +3,8 @@ const Pam = require('../models/Pam');
 const Merchant = require('../models/Merchant');
 const Agent = require('../models/Agent');
 const Eam = require('../models/Eam');
+const AlerteFraude = require('../models/AlerteFraude');
+const { REJETE_DEFINITIF } = require('../utils/merchantStatus');
 
 const INDICATEURS = {
     enroles: 'Enrôlés',
@@ -39,6 +41,16 @@ function cleCourante(horizon, date = new Date()) {
     if (horizon === 'annee') return String(year);
     if (horizon === 'semestre') return `${year}-S${month <= 6 ? 1 : 2}`;
     return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+function moisAvant(date) {
+    const when = new Date(date);
+    const point = Number.isNaN(when.getTime()) ? new Date() : when;
+    return periode(cleCourante('mois', new Date(point.getFullYear(), point.getMonth() - 1, 15)));
+}
+
+function ecart(actuel, precedent) {
+    return (Number(actuel) || 0) - (Number(precedent) || 0);
 }
 
 function periode(cle) {
@@ -141,6 +153,94 @@ function jours(debut, fin) {
     return Math.round((finUtc - debutUtc) / 86400000) + 1;
 }
 
+function dureeJours(debut, fin) {
+    const start = new Date(debut);
+    const end = new Date(fin);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+    const days = (Date.UTC(end.getFullYear(), end.getMonth(), end.getDate())
+        - Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) / 86400000;
+    if (days < 0) return null;
+    return days;
+}
+
+function mediane(values) {
+    const nums = (values || []).filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+    if (!nums.length) return null;
+    const mid = Math.floor(nums.length / 2);
+    const value = nums.length % 2 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+    return Math.round(value * 10) / 10;
+}
+
+async function delaiParPam(info) {
+    const docs = await Merchant.find({
+        validatedAt: { $gte: info.start, $lte: info.end },
+        statut: { $in: CREES },
+    }).select('agentRecruteurId createdAt validatedAt').lean();
+    const pamOf = await pamDesRecruteurs(docs.map((doc) => doc.agentRecruteurId).filter(Boolean));
+    const series = new Map();
+    docs.forEach((doc) => {
+        const pamId = pamOf.get(String(doc.agentRecruteurId || ''));
+        const days = dureeJours(doc.createdAt, doc.validatedAt);
+        if (!pamId || days === null) return;
+        const list = series.get(pamId) || [];
+        list.push(days);
+        series.set(pamId, list);
+    });
+    const medians = new Map();
+    series.forEach((list, pamId) => medians.set(pamId, mediane(list)));
+    return medians;
+}
+
+function renvoye(merchant) {
+    if (merchant.statut === 'rejeté' || merchant.statut === REJETE_DEFINITIF) return true;
+    const history = Array.isArray(merchant.validationHistorique) ? merchant.validationHistorique : [];
+    return history.some((row) => row.action === 'rejete');
+}
+
+function tauxRenvoi(enroles, renvoyes) {
+    if (!enroles) return null;
+    return Math.round((renvoyes / enroles) * 100);
+}
+
+async function qualiteParPam(info) {
+    const docs = await Merchant.find({ createdAt: { $gte: info.start, $lte: info.end } })
+        .select('agentRecruteurId statut validationHistorique')
+        .lean();
+    const pamOf = await pamDesRecruteurs(docs.map((doc) => doc.agentRecruteurId).filter(Boolean));
+    const stats = new Map();
+    docs.forEach((doc) => {
+        const pamId = pamOf.get(String(doc.agentRecruteurId || ''));
+        if (!pamId) return;
+        const row = stats.get(pamId) || { enroles: 0, renvoyes: 0 };
+        row.enroles += 1;
+        if (renvoye(doc)) row.renvoyes += 1;
+        stats.set(pamId, row);
+    });
+    return stats;
+}
+
+async function fraudesParPam() {
+    const alertes = await AlerteFraude.find({ statut: 'ouverte' }).select('merchantId autreMerchantId').lean();
+    const ids = [...new Set(alertes.flatMap((alerte) => [alerte.merchantId, alerte.autreMerchantId].filter(Boolean).map(String)))];
+    const merchants = ids.length
+        ? await Merchant.find({ _id: { $in: ids } }).select('agentRecruteurId').lean()
+        : [];
+    const pamOf = await pamDesRecruteurs(merchants.map((merchant) => merchant.agentRecruteurId).filter(Boolean));
+    const merchantPam = new Map(merchants.map((merchant) => [
+        String(merchant._id),
+        pamOf.get(String(merchant.agentRecruteurId || '')) || '',
+    ]));
+    const counts = new Map();
+    alertes.forEach((alerte) => {
+        const pams = new Set([
+            merchantPam.get(String(alerte.merchantId)),
+            merchantPam.get(String(alerte.autreMerchantId)),
+        ].filter(Boolean));
+        pams.forEach((pamId) => counts.set(pamId, (counts.get(pamId) || 0) + 1));
+    });
+    return counts;
+}
+
 function mesure(realise, objectif, info, asOf) {
     if (!Number.isInteger(objectif)) {
         return { realise, objectif: null, reste: null, part: null, projection: null, statut: null };
@@ -188,22 +288,40 @@ async function suivis(date) {
     const cible = present(doc);
     const bornes = {
         mois: periode(cleCourante('mois', moment)),
+        precedent: moisAvant(moment),
         semestre: periode(cleCourante('semestre', moment)),
         annee: periode(cleCourante('annee', moment)),
     };
-    const [mois, semestre, annee] = await Promise.all([
+    const [mois, precedent, semestre, annee, qualite, fraudes, delais] = await Promise.all([
         realiseParPam(bornes.mois, cible.indicateur),
+        realiseParPam(bornes.precedent, cible.indicateur),
         realiseParPam(bornes.semestre, cible.indicateur),
         realiseParPam(bornes.annee, cible.indicateur),
+        qualiteParPam(bornes.mois),
+        fraudesParPam(),
+        delaiParPam(bornes.mois),
     ]);
     const pams = await Pam.find({ actif: { $ne: false } }).select('nom').sort({ nom: 1 }).lean();
     const lignes = pams.map((pam) => {
         const id = String(pam._id);
+        const qualitePam = qualite.get(id) || { enroles: 0, renvoyes: 0 };
+        const realiseMois = mois.get(id) || 0;
+        const realiseAvant = precedent.get(id) || 0;
         return {
+            id: String(pam._id),
             nom: pam.nom || 'PAM',
-            mois: mesure(mois.get(id) || 0, cible.mois, bornes.mois, moment),
+            precedent: realiseAvant,
+            ecart: ecart(realiseMois, realiseAvant),
+            mois: mesure(realiseMois, cible.mois, bornes.mois, moment),
             semestre: mesure(semestre.get(id) || 0, cible.semestre, bornes.semestre, moment),
             annee: mesure(annee.get(id) || 0, cible.annee, bornes.annee, moment),
+            qualite: {
+                enroles: qualitePam.enroles,
+                renvoyes: qualitePam.renvoyes,
+                taux: tauxRenvoi(qualitePam.enroles, qualitePam.renvoyes),
+                alertes: fraudes.get(id) || 0,
+            },
+            delai: delais.has(id) ? delais.get(id) : null,
         };
     });
     lignes.sort((a, b) => {
@@ -216,6 +334,7 @@ async function suivis(date) {
         cibles: { mois: cible.mois, semestre: cible.semestre, annee: cible.annee },
         periodes: {
             mois: bornes.mois.label,
+            precedent: bornes.precedent.label,
             semestre: bornes.semestre.label,
             annee: bornes.annee.label,
         },
@@ -228,4 +347,10 @@ module.exports = {
     enregistrer,
     suivis,
     mesure,
+    moisAvant,
+    ecart,
+    tauxRenvoi,
+    renvoye,
+    mediane,
+    dureeJours,
 };

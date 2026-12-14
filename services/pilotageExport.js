@@ -834,4 +834,10 @@ module.exports = {
     livraison,
     terrain,
     cps,
+    openWorkbook,
+    addCover,
+    writeSheet,
+    periodLabel,
+    INT,
+    DEC,
 };

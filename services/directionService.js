@@ -1,8 +1,16 @@
+const objectifs = require('./objectifService');
 const Merchant = require('../models/Merchant');
 const Agent = require('../models/Agent');
 const Eam = require('../models/Eam');
 const Pam = require('../models/Pam');
-const objectifs = require('./objectifService');
+const Zone = require('../models/Zone');
+const geo = require('./geoReferentielService');
+const { slug } = require('../data/territoires');
+
+const NOMS_MOIS = [
+    'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
+    'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre',
+];
 
 const SEUIL_HEURES = 24;
 const SEUIL_MS = SEUIL_HEURES * 60 * 60 * 1000;
@@ -102,6 +110,53 @@ function bump(map, key, field) {
     map.get(key)[field] += 1;
 }
 
+function cleLieu(region, moughataa) {
+    return `${slug(region)}|${slug(moughataa)}`;
+}
+
+function pamDeLaZone(pams, zones) {
+    const zoneById = new Map((zones || []).filter((zone) => zone.actif !== false).map((zone) => [String(zone._id), zone]));
+    return function pour(wilaya, moughataa) {
+        const noms = [];
+        (pams || []).forEach((pam) => {
+            if (pam.actif === false) return;
+            const zone = pam.zoneId ? zoneById.get(String(pam.zoneId)) : null;
+            const parZone = zone && (zone.wilayas || []).some((item) => slug(item) === slug(wilaya));
+            const parLieu = pam.region && pam.moughataa
+                && slug(pam.region) === slug(wilaya)
+                && slug(pam.moughataa) === slug(moughataa);
+            if (parZone || parLieu) noms.push(pam.nom || 'PAM');
+        });
+        const uniques = [...new Set(noms)].sort((a, b) => a.localeCompare(b, 'fr'));
+        return uniques.length ? uniques.join(', ') : 'Aucun PAM';
+    };
+}
+
+function couverture(territoires, merchants, pams, zones) {
+    const vus = new Set();
+    const qui = pamDeLaZone(pams, zones);
+    (merchants || []).forEach((merchant) => {
+        if (!merchant.region || !merchant.ville) return;
+        vus.add(cleLieu(merchant.region, merchant.ville));
+    });
+    const lignes = [];
+    let total = 0;
+    (territoires || []).forEach((wilaya) => {
+        (wilaya.moughataas || []).forEach((moughataa) => {
+            total += 1;
+            if (vus.has(cleLieu(wilaya.region, moughataa.nom))) return;
+            lignes.push({
+                wilaya: wilaya.region,
+                moughataa: moughataa.nom,
+                enroles: 0,
+                pam: qui(wilaya.region, moughataa.nom),
+            });
+        });
+    });
+    lignes.sort((a, b) => a.wilaya.localeCompare(b.wilaya, 'fr') || a.moughataa.localeCompare(b.moughataa, 'fr'));
+    return { total, vides: lignes.length, lignes };
+}
+
 function rowsOf(map, labels) {
     const keys = new Set([...map.keys(), ...labels.keys()]);
     return [...keys].map((key) => {
@@ -126,18 +181,63 @@ function attenteTerrain(merchant) {
     return new Date(at || merchant.createdAt);
 }
 
-function ligne(merchant, since) {
+function ligne(merchant, since, etape) {
     return {
         id: String(merchant._id),
         nom: merchant.nom || 'Marchand',
         lieu: lieu(merchant),
         heures: heuresDepuis(since),
+        etape,
+        recruteur: String(merchant.agentRecruteurId || ''),
+    };
+}
+
+function sansRecruteur(row) {
+    return {
+        id: row.id,
+        nom: row.nom,
+        lieu: row.lieu,
+        heures: row.heures,
     };
 }
 
 function retenir(rows) {
-    const tries = rows.sort((a, b) => b.heures - a.heures);
-    return { total: tries.length, dossiers: tries.slice(0, LISTE_MAX) };
+    const tries = rows.sort((a, b) => b.heures - a.heures || a.nom.localeCompare(b.nom, 'fr'));
+    return { total: tries.length, dossiers: tries.slice(0, LISTE_MAX).map(sansRecruteur) };
+}
+
+function pourPam(rows, pamId, pamOfAgent) {
+    const id = String(pamId || '');
+    return (rows || []).filter((row) => pamOfAgent.get(String(row.recruteur || '')) === id);
+}
+
+function presenterRetards(rows) {
+    const tries = [...(rows || [])].sort((a, b) => b.heures - a.heures || a.nom.localeCompare(b.nom, 'fr'));
+    return {
+        total: tries.length,
+        dossiers: tries.slice(0, LISTE_MAX).map((row) => ({
+            id: row.id,
+            nom: row.nom,
+            lieu: row.lieu,
+            heures: row.heures,
+            etape: row.etape,
+        })),
+    };
+}
+
+function presenterLentes(rows) {
+    const tries = (rows || [])
+        .filter((row) => Number.isFinite(row.jours))
+        .sort((a, b) => b.jours - a.jours || a.nom.localeCompare(b.nom, 'fr'));
+    return {
+        total: tries.length,
+        dossiers: tries.slice(0, LISTE_MAX).map((row) => ({
+            id: row.id,
+            nom: row.nom,
+            lieu: row.lieu,
+            jours: row.jours,
+        })),
+    };
 }
 
 async function organisation(recruiterIds) {
@@ -166,55 +266,193 @@ async function organisation(recruiterIds) {
     return { pamOfAgent, names };
 }
 
-async function blocages() {
-    const cutoff = new Date(Date.now() - SEUIL_MS);
+function classerRetards(terrain, cps, livraison, maintenant) {
+    const cutoff = new Date(maintenant.getTime() - SEUIL_MS);
+    const lignes = [];
+    const sam = [];
+    const cam = [];
+    const pam = [];
+    const cpsRows = [];
+    const garder = (merchant, since, etape) => {
+        const row = ligne(merchant, since, etape);
+        lignes.push(row);
+        return row;
+    };
+    (terrain || []).forEach((merchant) => {
+        const since = attenteTerrain(merchant);
+        if (since > cutoff) return;
+        const etape = merchant.validationEtape || 'sam';
+        if (etape !== 'cam' && etape !== 'pam' && etape !== 'sam') return;
+        const row = garder(merchant, since, etape);
+        if (etape === 'cam') cam.push(row);
+        else if (etape === 'pam') pam.push(row);
+        else sam.push(row);
+    });
+    (cps || []).forEach((merchant) => {
+        const since = merchant.cpsIntegration && merchant.cpsIntegration.lastAttemptAt
+            ? merchant.cpsIntegration.lastAttemptAt
+            : merchant.validatedBySupervisorAt || merchant.createdAt;
+        const row = ligne(merchant, since, 'cps');
+        if (row.heures < SEUIL_HEURES) return;
+        lignes.push(row);
+        cpsRows.push(row);
+    });
+    const livraisonRows = (livraison || []).map((merchant) => garder(
+        merchant,
+        merchant.validatedAt || merchant.createdAt,
+        'livraison',
+    ));
+    return { sam, cam, pam, cps: cpsRows, livraison: livraisonRows, lignes };
+}
+
+async function chargerRetards() {
+    const maintenant = new Date();
+    const cutoff = new Date(maintenant.getTime() - SEUIL_MS);
     const [terrain, cps, livraison] = await Promise.all([
         Merchant.find({ statut: 'en attente' })
-            .select('nom region ville validationEtape validationHistorique createdAt')
+            .select('nom region ville validationEtape validationHistorique createdAt agentRecruteurId')
             .lean(),
         Merchant.find({
             'cpsIntegration.status': 'failed',
             statut: { $in: ['validé_par_superviseur', 'validé'] },
-        }).select('nom region ville cpsIntegration.lastAttemptAt validatedBySupervisorAt createdAt').lean(),
+        }).select('nom region ville cpsIntegration.lastAttemptAt validatedBySupervisorAt createdAt agentRecruteurId').lean(),
         Merchant.find({
             statut: { $in: ['cree', 'validé'] },
             $or: [{ deliveredAt: null }, { deliveredAt: { $exists: false } }],
             validatedAt: { $lte: cutoff },
-        }).select('nom region ville validatedAt createdAt').lean(),
+        }).select('nom region ville validatedAt createdAt agentRecruteurId').lean(),
     ]);
+    return classerRetards(terrain, cps, livraison, maintenant);
+}
 
-    const sam = [];
-    const cam = [];
-    const pam = [];
-    terrain.forEach((merchant) => {
-        const since = attenteTerrain(merchant);
-        if (since > cutoff) return;
-        const row = ligne(merchant, since);
-        const etape = merchant.validationEtape || 'sam';
-        if (etape === 'cam') cam.push(row);
-        else if (etape === 'pam') pam.push(row);
-        else if (etape === 'sam') sam.push(row);
-    });
-
-    const cpsRows = cps
-        .map((merchant) => ligne(
-            merchant,
-            merchant.cpsIntegration && merchant.cpsIntegration.lastAttemptAt
-                ? merchant.cpsIntegration.lastAttemptAt
-                : merchant.validatedBySupervisorAt || merchant.createdAt,
-        ))
-        .filter((row) => row.heures >= SEUIL_HEURES);
-
-    const livraisonRows = livraison.map((merchant) => ligne(merchant, merchant.validatedAt || merchant.createdAt));
-
+async function blocages() {
+    const classes = await chargerRetards();
     return {
         seuilHeures: SEUIL_HEURES,
-        sam: retenir(sam),
-        cam: retenir(cam),
-        pam: retenir(pam),
-        cps: retenir(cpsRows),
-        livraison: retenir(livraisonRows),
+        sam: retenir(classes.sam),
+        cam: retenir(classes.cam),
+        pam: retenir(classes.pam),
+        cps: retenir(classes.cps),
+        livraison: retenir(classes.livraison),
+        recruteurs: classes.lignes.map((row) => row.recruteur),
     };
+}
+
+async function creationsDuMois(start, end) {
+    const docs = await Merchant.find({
+        validatedAt: { $gte: start, $lte: end },
+        statut: { $in: CREES },
+    }).select('nom region ville createdAt validatedAt agentRecruteurId').lean();
+    return docs.map((doc) => ({
+        id: String(doc._id),
+        nom: doc.nom || 'Marchand',
+        lieu: lieu(doc),
+        jours: objectifs.dureeJours(doc.createdAt, doc.validatedAt),
+        recruteur: String(doc.agentRecruteurId || ''),
+    }));
+}
+
+async function detail(pamId, query) {
+    const { end } = bounds(query || {});
+    let pam;
+    try {
+        pam = await Pam.findById(pamId).select('nom').lean();
+    } catch (err) {
+        if (err && err.name === 'CastError') {
+            const error = new Error('PAM introuvable.');
+            error.statusCode = 404;
+            throw error;
+        }
+        throw err;
+    }
+    if (!pam) {
+        const error = new Error('PAM introuvable.');
+        error.statusCode = 404;
+        throw error;
+    }
+    const moisDebut = new Date(end.getFullYear(), end.getMonth(), 1);
+    const moisFin = new Date(end.getFullYear(), end.getMonth() + 1, 0, 23, 59, 59, 999);
+    const [retards, creations, etapes] = await Promise.all([
+        chargerRetards(),
+        creationsDuMois(moisDebut, moisFin),
+        delaisEtapes(moisDebut, moisFin, pam._id),
+    ]);
+    const { pamOfAgent } = await organisation([
+        ...retards.lignes.map((row) => row.recruteur),
+        ...creations.map((row) => row.recruteur),
+    ]);
+    return {
+        id: String(pam._id),
+        nom: pam.nom || 'PAM',
+        mois: `${NOMS_MOIS[end.getMonth()]} ${end.getFullYear()}`,
+        retards: presenterRetards(pourPam(retards.lignes, pam._id, pamOfAgent)),
+        lentes: presenterLentes(pourPam(creations, pam._id, pamOfAgent)),
+        etapes,
+    };
+}
+
+function dateEtape(merchant, etape) {
+    const times = history(merchant)
+        .filter((row) => row.etape === etape && row.action === 'valide' && row.at)
+        .map((row) => new Date(row.at).getTime())
+        .filter((time) => !Number.isNaN(time));
+    if (!times.length) return null;
+    return new Date(Math.min(...times));
+}
+
+function etapesDe(merchant) {
+    const sam = dateEtape(merchant, 'sam');
+    const cam = merchant.taille === 'Gros' ? dateEtape(merchant, 'cam') : null;
+    const pam = dateEtape(merchant, 'pam');
+    const dernier = pam || cam || sam;
+    return {
+        sam: sam ? objectifs.dureeJours(merchant.createdAt, sam) : null,
+        cam: cam ? objectifs.dureeJours(sam || merchant.createdAt, cam) : null,
+        pam: pam ? objectifs.dureeJours(cam || sam || merchant.createdAt, pam) : null,
+        creation: merchant.validatedAt
+            ? objectifs.dureeJours(dernier || merchant.createdAt, merchant.validatedAt)
+            : null,
+        qr: merchant.deliveredAt && merchant.validatedAt
+            ? objectifs.dureeJours(merchant.validatedAt, merchant.deliveredAt)
+            : null,
+    };
+}
+
+function resumerEtapes(series) {
+    const keys = ['sam', 'cam', 'pam', 'creation', 'qr'];
+    const resume = {};
+    keys.forEach((key) => {
+        const values = (series || []).map((row) => row[key]).filter((value) => Number.isFinite(value));
+        resume[key] = { jours: objectifs.mediane(values), dossiers: values.length };
+    });
+    return resume;
+}
+
+async function delaisEtapes(start, end, pamId) {
+    const docs = await Merchant.find({
+        validatedAt: { $gte: start, $lte: end },
+        statut: { $in: CREES },
+    }).select('taille createdAt validatedAt deliveredAt validationHistorique agentRecruteurId').lean();
+    let retenus = docs;
+    if (pamId) {
+        const { pamOfAgent } = await organisation(docs.map((doc) => doc.agentRecruteurId));
+        const id = String(pamId);
+        retenus = docs.filter((doc) => pamOfAgent.get(String(doc.agentRecruteurId || '')) === id);
+    }
+    return resumerEtapes(retenus.map(etapesDe));
+}
+
+function compterRetards(pams, recruteurs, pamOfAgent) {
+    const counts = new Map();
+    (recruteurs || []).forEach((id) => {
+        const pamId = pamOfAgent.get(String(id || ''));
+        if (!pamId) return;
+        counts.set(pamId, (counts.get(pamId) || 0) + 1);
+    });
+    return (pams || []).map((pam) => ({
+        ...pam,
+        retards: counts.get(String(pam.id || '')) || 0,
+    }));
 }
 
 async function build(query) {
@@ -265,10 +503,23 @@ async function build(query) {
     });
 
     const wilayaLabels = new Map([...wilayaCounts.keys()].map((key) => [key, key]));
-    const [blocage, suivi] = await Promise.all([
+    const moisDebut = new Date(end.getFullYear(), end.getMonth(), 1);
+    const moisFin = new Date(end.getFullYear(), end.getMonth() + 1, 0, 23, 59, 59, 999);
+    const [blocage, suivi, territoires, inscritsMois, pamsActifs, zonesActives, etapesMois] = await Promise.all([
         blocages(),
         objectifs.suivis(end),
+        geo.listTerritoires(),
+        Merchant.find({ createdAt: { $gte: moisDebut, $lte: moisFin } }).select('region ville').lean(),
+        Pam.find({ actif: { $ne: false } }).select('nom zoneId region moughataa actif').lean(),
+        Zone.find({ actif: { $ne: false } }).select('wilayas actif').lean(),
+        delaisEtapes(moisDebut, moisFin),
     ]);
+    const zonesVides = couverture(territoires, inscritsMois, pamsActifs, zonesActives);
+    const rattachement = await organisation(blocage.recruteurs || []);
+    if (suivi && Array.isArray(suivi.pams)) {
+        suivi.pams = compterRetards(suivi.pams, blocage.recruteurs, rattachement.pamOfAgent);
+    }
+    delete blocage.recruteurs;
 
     return {
         periode: { debut: start.toISOString(), fin: end.toISOString() },
@@ -284,12 +535,55 @@ async function build(query) {
         pam: rowsOf(pamCounts, pamLabels).filter((row) => row.nom !== 'Non rattaché' || row.enroles || row.crees || row.livres),
         wilayas: rowsOf(wilayaCounts, wilayaLabels),
         objectifs: suivi,
+        couverture: {
+            label: `${NOMS_MOIS[end.getMonth()]} ${end.getFullYear()}`,
+            ...zonesVides,
+        },
+        etapes: {
+            label: `${NOMS_MOIS[end.getMonth()]} ${end.getFullYear()}`,
+            ...etapesMois,
+        },
     };
+}
+
+const ETAPES = {
+    sam: 'Validation SAM',
+    cam: 'Validation CAM',
+    pam: 'Validation PAM',
+    cps: 'Échec Moov Money',
+    livraison: 'QR non remis',
+};
+
+async function dossiersBloques() {
+    const classes = await chargerRetards();
+    const { pamOfAgent, names } = await organisation(classes.lignes.map((row) => row.recruteur));
+    return classes.lignes
+        .map((row) => {
+            const pamId = pamOfAgent.get(String(row.recruteur || ''));
+            return {
+                etape: ETAPES[row.etape] || row.etape,
+                nom: row.nom,
+                lieu: row.lieu || '',
+                pam: pamId ? (names.get(pamId) || 'PAM') : 'Non rattaché',
+                heures: row.heures,
+            };
+        })
+        .sort((a, b) => b.heures - a.heures || a.nom.localeCompare(b.nom, 'fr'));
 }
 
 module.exports = {
     SEUIL_HEURES,
     bounds,
     entonnoir,
+    couverture,
+    compterRetards,
+    pourPam,
+    presenterRetards,
+    presenterLentes,
+    classerRetards,
+    etapesDe,
+    resumerEtapes,
     build,
+    detail,
+    dossiersBloques,
 };

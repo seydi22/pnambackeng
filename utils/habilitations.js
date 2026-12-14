@@ -2,6 +2,7 @@ const Agent = require('../models/Agent');
 
 const HABILITATIONS = [
     { key: 'dashboard', label: 'Dashboard' },
+    { key: 'direction', label: 'Tableau de direction' },
     { key: 'dashboard-choix', label: 'Choix des blocs du dashboard' },
     { key: 'dashboard-organisation', label: 'Effectifs PAM, SAM, CAM et équipes' },
     { key: 'dashboard-marchands', label: 'Marchands et statuts' },
@@ -25,6 +26,7 @@ const KEYS = new Set(HABILITATIONS.map((item) => item.key));
 
 const RULES = [
     ['GET', /^\/api\/logs\/?$/, ['dashboard']],
+    ['GET', /^\/api\/direction\/?$/, ['direction', 'dashboard']],
     ['GET', /^\/api\/merchants\/dashboard-stats$/, ['dashboard']],
     ['GET', /^\/api\/merchants\/alertes-delai$/, ['dashboard', 'validation']],
     ['GET', /^\/api\/organization\/?$/, ['dashboard', 'organisation', 'rapports']],

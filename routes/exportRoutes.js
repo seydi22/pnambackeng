@@ -891,10 +891,16 @@ router.get(
 );
 
 async function sendWorkbook(res, workbook, prefix) {
+    const names = {
+        activite: 'Activite',
+        delais: 'Delais',
+        qualite: 'Qualite',
+        livraison: 'A_livrer',
+        terrain: 'Terrain',
+        cps: 'Echecs_CPS',
+    };
     const date = moment().format('YYYYMMDD');
-    const time = moment().format('HHmm');
-    const uniqueID = crypto.randomBytes(3).toString('hex');
-    const filename = `export_${prefix}_${date}_${time}_${uniqueID}.xlsx`;
+    const filename = `PNAM_${names[prefix] || prefix}_${date}.xlsx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename=${filename}`);
     await workbook.xlsx.write(res);

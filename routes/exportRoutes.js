@@ -13,6 +13,7 @@ const crypto = require('crypto');
 const archiver = require('archiver');
 const { REJETE_DEFINITIF, STATUT_CREE, STATUTS_REUSSITE, isStatutReussi } = require('../utils/merchantStatus');
 const { FIELD_AGENT_ROLES } = require('../utils/roles');
+const pilotage = require('../services/pilotageExport');
 
 function personName(user) {
     if (!user || typeof user !== 'object') return '—';
@@ -888,5 +889,36 @@ router.get(
         }
     }
 );
+
+async function sendWorkbook(res, workbook, prefix) {
+    const date = moment().format('YYYYMMDD');
+    const time = moment().format('HHmm');
+    const uniqueID = crypto.randomBytes(3).toString('hex');
+    const filename = `export_${prefix}_${date}_${time}_${uniqueID}.xlsx`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename=${filename}`);
+    await workbook.xlsx.write(res);
+    res.end();
+}
+
+const pilotageGuard = [authMiddleware, roleMiddleware(['admin'])];
+
+function pilotageRoute(path, prefix, build) {
+    router.get(path, pilotageGuard, async (req, res) => {
+        try {
+            await sendWorkbook(res, await build(req.query), prefix);
+        } catch (err) {
+            console.error(`Export ${prefix}:`, err.message);
+            if (!res.headersSent) res.status(500).json({ msg: 'Export impossible.' });
+        }
+    });
+}
+
+pilotageRoute('/activite', 'activite', pilotage.activite);
+pilotageRoute('/delais', 'delais', pilotage.delais);
+pilotageRoute('/qualite', 'qualite', pilotage.qualite);
+pilotageRoute('/livraison', 'livraison', pilotage.livraison);
+pilotageRoute('/terrain', 'terrain', pilotage.terrain);
+pilotageRoute('/cps', 'cps', pilotage.cps);
 
 module.exports = router;

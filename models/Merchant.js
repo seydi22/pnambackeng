@@ -163,6 +163,34 @@ const merchantSchema = new mongoose.Schema({
     },
 });
 
+function rewriteUploadUrl(value) {
+    if (typeof value !== 'string' || !value.includes('/uploads/')) return value;
+    let pathname = value;
+    try {
+        pathname = new URL(value).pathname;
+    } catch (err) {
+        if (!value.startsWith('/uploads/')) return value;
+    }
+    if (!pathname.startsWith('/uploads/')) return value;
+    const base = String(process.env.PUBLIC_UPLOAD_BASE || '').trim().replace(/\/$/, '');
+    if (!base) return value;
+    const uploadBase = base.endsWith('/uploads') ? base : `${base}/uploads`;
+    return `${uploadBase}${pathname.slice('/uploads'.length)}`;
+}
+
+function rewriteMerchantUploads(ret) {
+    if (!ret) return ret;
+    ['photoEnseigneUrl', 'qrCodePhotoUrl', 'paymentTestPhotoUrl'].forEach((field) => {
+        ret[field] = rewriteUploadUrl(ret[field]);
+    });
+    if (ret.pieceIdentite) {
+        ['cniRectoUrl', 'cniVersoUrl', 'passeportUrl'].forEach((field) => {
+            ret.pieceIdentite[field] = rewriteUploadUrl(ret.pieceIdentite[field]);
+        });
+    }
+    return ret;
+}
+
 function stripCpsXmlFields(ret) {
     if (!ret || !ret.cpsIntegration) return ret;
     if (ret.cpsIntegration.createTopOrg) {
@@ -182,12 +210,12 @@ function stripCpsXmlFields(ret) {
 
 merchantSchema.set('toJSON', {
     transform(_doc, ret) {
-        return stripCpsXmlFields(ret);
+        return rewriteMerchantUploads(stripCpsXmlFields(ret));
     },
 });
 merchantSchema.set('toObject', {
     transform(_doc, ret) {
-        return stripCpsXmlFields(ret);
+        return rewriteMerchantUploads(stripCpsXmlFields(ret));
     },
 });
 

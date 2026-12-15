@@ -1,6 +1,30 @@
 const direction = require('./directionService');
 const excel = require('./pilotageExport');
 
+function kpisReseau(reseau) {
+    if (!reseau || !reseau.pam) return [];
+    const horizons = [
+        ['mois', 'mois'],
+        ['semestre', '6 mois'],
+        ['annee', 'année'],
+    ];
+    const lignes = [];
+    horizons.forEach(([id, label]) => {
+        const mesure = reseau[id] || {};
+        lignes.push({ label: `Réseau ${label} · réalisé`, value: mesure.realise || 0, format: excel.INT });
+        if (!Number.isInteger(mesure.objectif)) return;
+        lignes.push({ label: `Réseau ${label} · objectif`, value: mesure.objectif, format: excel.INT });
+        lignes.push({ label: `Réseau ${label} · écart`, value: mesure.reste, format: excel.INT });
+        if (!mesure.clos && Number.isInteger(mesure.projection)) {
+            lignes.push({ label: `Réseau ${label} · fin`, value: mesure.projection, format: excel.INT });
+        }
+        if (mesure.statut) {
+            lignes.push({ label: `Réseau ${label} · rythme`, value: RYTHME[mesure.statut] || '' });
+        }
+    });
+    return lignes;
+}
+
 const RYTHME = {
     avance: 'En avance',
     rythme: 'Dans le rythme',
@@ -92,6 +116,8 @@ async function classeur(query) {
             { label: 'Renvoyés en correction', value: production.rejetes || 0, format: excel.INT },
             { label: 'Blocages de plus de 24 h', value: totalBlocages, format: excel.INT },
             { label: 'Moughataas sans enrôlement', value: couverture.vides || 0, format: excel.INT },
+            { label: 'Équipes sans enrôlement', value: (data.equipes && data.equipes.vides) || 0, format: excel.INT },
+            ...kpisReseau(suivi.reseau),
             ...['sam', 'cam', 'pam', 'creation', 'qr'].map((id) => {
                 const noms = { sam: 'Délai SAM (jours)', cam: 'Délai CAM (jours)', pam: 'Délai PAM (jours)', creation: 'Délai création (jours)', qr: 'Délai QR (jours)' };
                 const row = data.etapes && data.etapes[id];
@@ -110,6 +136,54 @@ async function classeur(query) {
         subtitle: `Indicateur : ${indicateur}     ·     Mois : ${periodes.mois || '—'}     ·     Mois d’avant : ${periodes.precedent || '—'}     ·     Période du tableau : ${excel.periodLabel(query)}`,
         columns: COLONNES_PAM,
         rows: (suivi.pams || []).map(lignePam),
+    });
+    const sams = data.sams || { lignes: [] };
+    excel.writeSheet(workbook, {
+        name: 'SAM',
+        table: 'DirectionSam',
+        title: 'Délai par SAM',
+        subtitle: `Comptes créés en ${sams.label || periodes.mois || 'ce mois'}. Médiane, en jours, entre l’enrôlement et la validation SAM.`,
+        columns: [
+            { header: 'SAM', width: 28, total: 'count' },
+            { header: 'PAM', width: 28 },
+            { header: 'Dossiers', width: 14, format: excel.INT, total: 'sum' },
+            { header: 'En retard', width: 14, format: excel.INT, total: 'sum' },
+            { header: 'Délai (jours)', width: 16, format: excel.DEC },
+        ],
+        rows: (sams.lignes || []).map((ligne) => [
+            ligne.nom || 'SAM',
+            ligne.pam || 'Aucun PAM',
+            ligne.dossiers || 0,
+            ligne.retards || 0,
+            Number.isFinite(ligne.jours) ? ligne.jours : null,
+        ]),
+    });
+    const equipes = data.equipes || { lignes: [] };
+    excel.writeSheet(workbook, {
+        name: 'Équipes',
+        table: 'DirectionEquipes',
+        title: 'Équipes',
+        subtitle: `Volumes de ${equipes.label || periodes.mois || 'ce mois'}. En retard compte les dossiers en attente depuis plus de 24 heures. Les équipes à zéro sont incluses.`,
+        columns: [
+            { header: 'Équipe', width: 28, total: 'count' },
+            { header: 'Commune', width: 22 },
+            { header: 'SAM', width: 28 },
+            { header: 'PAM', width: 24 },
+            { header: 'Enrôlés', width: 12, format: excel.INT, total: 'sum' },
+            { header: 'Créés', width: 12, format: excel.INT, total: 'sum' },
+            { header: 'Livrés', width: 12, format: excel.INT, total: 'sum' },
+            { header: 'En retard', width: 12, format: excel.INT, total: 'sum' },
+        ],
+        rows: (equipes.lignes || []).map((ligne) => [
+            ligne.equipe || 'Équipe',
+            ligne.commune || '',
+            ligne.sam || 'Aucun SAM',
+            ligne.pam || 'Aucun PAM',
+            ligne.enroles || 0,
+            ligne.crees || 0,
+            ligne.livres || 0,
+            ligne.retards || 0,
+        ]),
     });
     excel.writeSheet(workbook, {
         name: 'Blocages',

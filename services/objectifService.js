@@ -339,6 +339,24 @@ async function suivis(date) {
             annee: bornes.annee.label,
         },
         pams: lignes,
+        reseau: totalReseau(lignes, cible, bornes, moment),
+    };
+}
+
+function totalReseau(lignes, cible, bornes, moment) {
+    const liste = lignes || [];
+    const somme = (horizon) => liste.reduce((total, row) => total + ((row[horizon] && row[horizon].realise) || 0), 0);
+    const pour = (horizon, valeur) => mesure(
+        somme(horizon),
+        Number.isInteger(valeur) && liste.length ? valeur * liste.length : null,
+        bornes[horizon],
+        moment,
+    );
+    return {
+        pam: liste.length,
+        mois: pour('mois', cible.mois),
+        semestre: pour('semestre', cible.semestre),
+        annee: pour('annee', cible.annee),
     };
 }
 
@@ -347,6 +365,7 @@ module.exports = {
     enregistrer,
     suivis,
     mesure,
+    totalReseau,
     moisAvant,
     ecart,
     tauxRenvoi,

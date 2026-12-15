@@ -11,6 +11,26 @@ function stamp(date) {
     return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
 }
 
+router.get('/hier/:type', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+    try {
+        res.json(await direction.detailHier(req.params.type));
+    } catch (err) {
+        if (err && err.statusCode) return res.status(err.statusCode).json({ msg: err.message });
+        console.error(err);
+        return res.status(500).json({ msg: 'Les dossiers d’hier n’ont pas pu être préparés.' });
+    }
+});
+
+router.get('/point', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+    try {
+        res.json(await direction.point(req.query));
+    } catch (err) {
+        if (err && err.statusCode) return res.status(err.statusCode).json({ msg: err.message });
+        console.error(err);
+        return res.status(500).json({ msg: 'Le point du matin n’a pas pu être préparé.' });
+    }
+});
+
 router.get('/export', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
         const workbook = await directionExport.classeur(req.query);
@@ -23,6 +43,36 @@ router.get('/export', authMiddleware, roleMiddleware(['admin']), async (req, res
         if (err && err.statusCode && !res.headersSent) return res.status(err.statusCode).json({ msg: err.message });
         console.error(err);
         if (!res.headersSent) return res.status(500).json({ msg: 'L’export du tableau de direction n’a pas pu être préparé.' });
+    }
+});
+
+router.get('/equipe/:id', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+    try {
+        res.json(await direction.detailEquipe(req.params.id, req.query));
+    } catch (err) {
+        if (err && err.statusCode) return res.status(err.statusCode).json({ msg: err.message });
+        console.error(err);
+        return res.status(500).json({ msg: 'Le détail de l’équipe n’a pas pu être préparé.' });
+    }
+});
+
+router.get('/sam/:id', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+    try {
+        res.json(await direction.detailSam(req.params.id, req.query));
+    } catch (err) {
+        if (err && err.statusCode) return res.status(err.statusCode).json({ msg: err.message });
+        console.error(err);
+        return res.status(500).json({ msg: 'Le détail du SAM n’a pas pu être préparé.' });
+    }
+});
+
+router.get('/etape/:etape', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+    try {
+        res.json(await direction.detailEtape(req.params.etape, req.query));
+    } catch (err) {
+        if (err && err.statusCode) return res.status(err.statusCode).json({ msg: err.message });
+        console.error(err);
+        return res.status(500).json({ msg: 'Le détail de l’étape n’a pas pu être préparé.' });
     }
 });
 

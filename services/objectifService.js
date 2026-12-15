@@ -49,6 +49,31 @@ function moisAvant(date) {
     return periode(cleCourante('mois', new Date(point.getFullYear(), point.getMonth() - 1, 15)));
 }
 
+function fenetresDateEgale(date) {
+    const when = new Date(date);
+    const point = Number.isNaN(when.getTime()) ? new Date() : when;
+    const jour = point.getDate();
+    const annee = point.getFullYear();
+    const mois = point.getMonth();
+    const fin = (year, month, day) => new Date(year, month, day, 23, 59, 59, 999);
+    const jourAvant = Math.min(jour, new Date(annee, mois, 0).getDate());
+    const moisAvantIndex = (mois + 11) % 12;
+    return {
+        jour,
+        jourAvant,
+        actuel: {
+            start: new Date(annee, mois, 1),
+            end: fin(annee, mois, jour),
+            label: `${jour} ${MOIS[mois]}`,
+        },
+        avant: {
+            start: new Date(annee, mois - 1, 1),
+            end: fin(annee, mois - 1, jourAvant),
+            label: `${jourAvant} ${MOIS[moisAvantIndex]}`,
+        },
+    };
+}
+
 function ecart(actuel, precedent) {
     return (Number(actuel) || 0) - (Number(precedent) || 0);
 }
@@ -286,15 +311,18 @@ async function suivis(date) {
     const moment = Number.isNaN(when.getTime()) ? new Date() : when;
     const doc = await ObjectifCible.findOne({ cle: CLE }).lean();
     const cible = present(doc);
+    const fenetre = fenetresDateEgale(moment);
     const bornes = {
         mois: periode(cleCourante('mois', moment)),
         precedent: moisAvant(moment),
         semestre: periode(cleCourante('semestre', moment)),
         annee: periode(cleCourante('annee', moment)),
     };
-    const [mois, precedent, semestre, annee, qualite, fraudes, delais] = await Promise.all([
+    const [mois, precedent, egale, egaleAvant, semestre, annee, qualite, fraudes, delais] = await Promise.all([
         realiseParPam(bornes.mois, cible.indicateur),
         realiseParPam(bornes.precedent, cible.indicateur),
+        realiseParPam(fenetre.actuel, cible.indicateur),
+        realiseParPam(fenetre.avant, cible.indicateur),
         realiseParPam(bornes.semestre, cible.indicateur),
         realiseParPam(bornes.annee, cible.indicateur),
         qualiteParPam(bornes.mois),
@@ -307,11 +335,18 @@ async function suivis(date) {
         const qualitePam = qualite.get(id) || { enroles: 0, renvoyes: 0 };
         const realiseMois = mois.get(id) || 0;
         const realiseAvant = precedent.get(id) || 0;
+        const realiseEgale = egale.get(id) || 0;
+        const realiseEgaleAvant = egaleAvant.get(id) || 0;
         return {
             id: String(pam._id),
             nom: pam.nom || 'PAM',
             precedent: realiseAvant,
             ecart: ecart(realiseMois, realiseAvant),
+            dateEgale: {
+                realise: realiseEgale,
+                avant: realiseEgaleAvant,
+                ecart: ecart(realiseEgale, realiseEgaleAvant),
+            },
             mois: mesure(realiseMois, cible.mois, bornes.mois, moment),
             semestre: mesure(semestre.get(id) || 0, cible.semestre, bornes.semestre, moment),
             annee: mesure(annee.get(id) || 0, cible.annee, bornes.annee, moment),
@@ -335,6 +370,10 @@ async function suivis(date) {
         periodes: {
             mois: bornes.mois.label,
             precedent: bornes.precedent.label,
+            dateEgale: {
+                actuel: fenetre.actuel.label,
+                avant: fenetre.avant.label,
+            },
             semestre: bornes.semestre.label,
             annee: bornes.annee.label,
         },
@@ -352,11 +391,18 @@ function totalReseau(lignes, cible, bornes, moment) {
         bornes[horizon],
         moment,
     );
+    const realiseEgale = liste.reduce((total, row) => total + ((row.dateEgale && row.dateEgale.realise) || 0), 0);
+    const avantEgale = liste.reduce((total, row) => total + ((row.dateEgale && row.dateEgale.avant) || 0), 0);
     return {
         pam: liste.length,
         mois: pour('mois', cible.mois),
         semestre: pour('semestre', cible.semestre),
         annee: pour('annee', cible.annee),
+        dateEgale: {
+            realise: realiseEgale,
+            avant: avantEgale,
+            ecart: ecart(realiseEgale, avantEgale),
+        },
     };
 }
 
@@ -367,6 +413,7 @@ module.exports = {
     mesure,
     totalReseau,
     moisAvant,
+    fenetresDateEgale,
     ecart,
     tauxRenvoi,
     renvoye,

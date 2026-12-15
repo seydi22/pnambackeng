@@ -868,6 +868,201 @@ function compterRetards(pams, recruteurs, pamOfAgent) {
     }));
 }
 
+function pamsEnRetard(objectifs) {
+    const source = objectifs || {};
+    const mois = source.reseau && source.reseau.mois;
+    if (!mois || !Number.isInteger(mois.objectif)) return null;
+    return (source.pams || [])
+        .filter((row) => row.mois && row.mois.statut === 'retard')
+        .map((row) => ({
+            id: row.id,
+            nom: row.nom || 'PAM',
+            realise: row.mois.realise || 0,
+            objectif: row.mois.objectif,
+            reste: Number.isInteger(row.mois.reste) ? row.mois.reste : 0,
+        }));
+}
+
+function pamsEnBaisse(objectifs) {
+    const source = objectifs || {};
+    const fenetre = source.periodes && source.periodes.dateEgale;
+    if (!fenetre || !fenetre.actuel || !fenetre.avant) return null;
+    return (source.pams || [])
+        .filter((row) => row.dateEgale && Number.isFinite(row.dateEgale.ecart) && row.dateEgale.ecart < 0)
+        .map((row) => ({
+            id: row.id,
+            nom: row.nom || 'PAM',
+            realise: row.dateEgale.realise || 0,
+            avant: row.dateEgale.avant || 0,
+            ecart: row.dateEgale.ecart,
+        }))
+        .sort((a, b) => a.ecart - b.ecart || a.nom.localeCompare(b.nom, 'fr'));
+}
+
+function equipesSansEnrolement(source) {
+    const lignes = ((source.equipes && source.equipes.lignes) || [])
+        .filter((row) => (row.enroles || 0) === 0);
+    return {
+        total: lignes.length,
+        lignes: lignes.slice(0, LISTE_MAX).map((row) => ({
+            id: row.id,
+            equipe: row.equipe || 'Équipe',
+            commune: row.commune || '',
+            sam: row.sam || 'Aucun SAM',
+            pam: row.pam || 'Aucun PAM',
+        })),
+    };
+}
+
+function moughataasSansEnrolement(source) {
+    const couverture = (source && source.couverture) || {};
+    const lignes = couverture.lignes || [];
+    return {
+        total: couverture.total || 0,
+        vides: couverture.vides || lignes.length,
+        lignes: lignes.slice(0, LISTE_MAX).map((row) => ({
+            wilaya: row.wilaya || 'Wilaya non renseignée',
+            moughataa: row.moughataa || 'Moughataa',
+            pam: row.pam || 'Aucun PAM',
+        })),
+    };
+}
+
+function renvoisDuMois(objectifs) {
+    const pams = ((objectifs && objectifs.pams) || []).map((row) => {
+        const qualite = row.qualite || {};
+        return {
+            id: row.id,
+            nom: row.nom || 'PAM',
+            enroles: qualite.enroles || 0,
+            renvoyes: qualite.renvoyes || 0,
+            taux: Number.isFinite(qualite.taux) ? qualite.taux : null,
+        };
+    });
+    const enroles = pams.reduce((total, row) => total + row.enroles, 0);
+    const renvoyes = pams.reduce((total, row) => total + row.renvoyes, 0);
+    const liste = pams
+        .filter((row) => row.renvoyes > 0)
+        .sort((a, b) => (b.taux === null ? -1 : b.taux) - (a.taux === null ? -1 : a.taux)
+            || b.renvoyes - a.renvoyes
+            || a.nom.localeCompare(b.nom, 'fr'));
+    return {
+        enroles,
+        renvoyes,
+        taux: enroles ? Math.round((renvoyes / enroles) * 100) : null,
+        total: liste.length,
+        pams: liste.slice(0, LISTE_MAX),
+    };
+}
+
+function alertesDuMois(objectifs) {
+    const liste = ((objectifs && objectifs.pams) || []).map((row) => ({
+        id: row.id,
+        nom: row.nom || 'PAM',
+        alertes: (row.qualite && row.qualite.alertes) || 0,
+    })).filter((row) => row.alertes > 0)
+        .sort((a, b) => b.alertes - a.alertes || a.nom.localeCompare(b.nom, 'fr'));
+    return {
+        total: liste.reduce((sum, row) => sum + row.alertes, 0),
+        comptes: liste.length,
+        pams: liste.slice(0, LISTE_MAX),
+    };
+}
+
+function delaiDuMois(source) {
+    const etapes = (source && source.etapes) || {};
+    const ordre = [
+        ['sam', 'SAM'],
+        ['cam', 'CAM'],
+        ['pam', 'PAM'],
+        ['creation', 'Création'],
+        ['qr', 'QR'],
+    ];
+    const ligne = (id) => {
+        const row = etapes[id] || {};
+        return {
+            id,
+            jours: Number.isFinite(row.jours) ? row.jours : null,
+            dossiers: row.dossiers || 0,
+        };
+    };
+    return {
+        label: etapes.label || '',
+        creation: ligne('creation'),
+        etapes: ordre.map(([id, label]) => ({ label, ...ligne(id) })),
+    };
+}
+
+function horizonReseau(mesure, label) {
+    const source = mesure || {};
+    return {
+        label: label || '',
+        realise: source.realise || 0,
+        objectif: Number.isInteger(source.objectif) ? source.objectif : null,
+        statut: source.statut || null,
+    };
+}
+
+function entonnoirMatin(entonnoir) {
+    const source = entonnoir || {};
+    const etape = (id, label, detail) => {
+        const row = source[id] || {};
+        return {
+            label,
+            detail,
+            passes: row.passes || 0,
+            part: Number.isFinite(row.part) ? row.part : null,
+        };
+    };
+    return {
+        enroles: source.enroles || 0,
+        ecart: source.ecart || '',
+        etapes: [
+            etape('sam', 'SAM', 'des enrôlés'),
+            etape('cam', 'CAM', 'des Gros'),
+            etape('pam', 'PAM', 'des enrôlés'),
+            etape('crees', 'Créés', 'des enrôlés'),
+            etape('livres', 'Livrés', 'des enrôlés'),
+        ],
+    };
+}
+
+function dateEgaleReseau(objectifs) {
+    const source = objectifs || {};
+    const chiffres = source.reseau && source.reseau.dateEgale;
+    const fenetre = source.periodes && source.periodes.dateEgale;
+    if (!chiffres || !fenetre || !fenetre.actuel || !fenetre.avant) return null;
+    const realise = chiffres.realise || 0;
+    const avant = chiffres.avant || 0;
+    return {
+        realise,
+        avant,
+        ecart: Number.isFinite(chiffres.ecart) ? chiffres.ecart : realise - avant,
+        actuel: fenetre.actuel,
+        precedent: fenetre.avant,
+    };
+}
+
+function wilayasDuMois(source) {
+    const lignes = ((source && source.wilayas) || [])
+        .filter((row) => (row.enroles || 0) || (row.crees || 0) || (row.livres || 0))
+        .map((row) => ({
+            nom: row.nom || 'Wilaya non renseignée',
+            enroles: row.enroles || 0,
+            crees: row.crees || 0,
+            livres: row.livres || 0,
+        }))
+        .sort((a, b) => b.enroles - a.enroles
+            || b.crees - a.crees
+            || b.livres - a.livres
+            || a.nom.localeCompare(b.nom, 'fr'));
+    return {
+        total: lignes.length,
+        premiere: lignes[0] ? { nom: lignes[0].nom, enroles: lignes[0].enroles } : null,
+        lignes: lignes.slice(0, LISTE_MAX),
+    };
+}
+
 function formulerPoint(data) {
     const source = data || {};
     const blocages = source.blocages || {};
@@ -876,7 +1071,17 @@ function formulerPoint(data) {
     const sams = (source.sams && source.sams.lignes) || [];
     const sam = sams.find((row) => Number.isFinite(row.jours)) || null;
     const objectifs = source.objectifs || {};
-    const mois = (objectifs.reseau && objectifs.reseau.mois) || {};
+    const reseauSource = objectifs.reseau || {};
+    const mois = reseauSource.mois || {};
+    const dateEgale = dateEgaleReseau(objectifs);
+    const periodes = objectifs.periodes || {};
+    const production = source.production || {};
+    const moughataas = moughataasSansEnrolement(source);
+    const wilayas = wilayasDuMois(source);
+    const retards = {};
+    ETAPES_RETARD.forEach((etape) => {
+        retards[etape] = (blocages[etape] && blocages[etape].total) || 0;
+    });
     return {
         reseau: {
             label: objectifs.periodes ? objectifs.periodes.mois || '' : '',
@@ -884,11 +1089,36 @@ function formulerPoint(data) {
             realise: mois.realise || 0,
             objectif: Number.isInteger(mois.objectif) ? mois.objectif : null,
             statut: mois.statut || null,
-            pam: (objectifs.reseau && objectifs.reseau.pam) || 0,
+            pam: reseauSource.pam || 0,
+            dateEgale,
+            semestre: horizonReseau(reseauSource.semestre, periodes.semestre),
+            annee: horizonReseau(reseauSource.annee, periodes.annee),
         },
+        production: {
+            enroles: production.enroles || 0,
+            validesTerrain: production.validesTerrain || 0,
+            crees: production.crees || 0,
+            livres: production.livres || 0,
+        },
+        entonnoir: entonnoirMatin(source.entonnoir),
+        renvois: renvoisDuMois(objectifs),
+        alertes: alertesDuMois(objectifs),
+        delai: delaiDuMois(source),
         blocages: totalBlocages,
+        retards,
+        pamsRetard: pamsEnRetard(objectifs),
+        pamsBaisse: pamsEnBaisse(objectifs),
         equipes: (source.equipes && source.equipes.vides) || 0,
-        sam: sam ? { nom: sam.nom || 'SAM', pam: sam.pam || '', jours: sam.jours } : null,
+        equipesVides: equipesSansEnrolement(source),
+        moughataas: moughataas.vides,
+        moughataasVides: moughataas,
+        wilayas,
+        sam: sam ? {
+            id: sam.id || '',
+            nom: sam.nom || 'SAM',
+            pam: sam.pam || '',
+            jours: sam.jours,
+        } : null,
     };
 }
 
@@ -984,6 +1214,45 @@ async function compteJour(bornes) {
         Merchant.countDocuments({ deliveredAt: range }),
     ]);
     return { label: bornes.label, enroles, crees, livres };
+}
+
+const ETAPES_RETARD = ['sam', 'cam', 'pam', 'cps', 'livraison'];
+
+const RETARD_LABEL = {
+    sam: 'Validation SAM',
+    cam: 'Validation CAM',
+    pam: 'Validation PAM',
+    cps: 'Échec Moov Money',
+    livraison: 'QR non remis',
+};
+
+async function detailRetard(etape) {
+    const label = RETARD_LABEL[etape];
+    if (!label) {
+        const error = new Error('Étape inconnue.');
+        error.statusCode = 404;
+        throw error;
+    }
+    const classes = await chargerRetards();
+    const rows = [...(classes[etape] || [])];
+    rows.sort((a, b) => b.heures - a.heures || a.nom.localeCompare(b.nom, 'fr'));
+    const { pamOfAgent, names } = await organisation(rows.map((row) => row.recruteur));
+    return {
+        etape,
+        label,
+        seuilHeures: SEUIL_HEURES,
+        total: rows.length,
+        dossiers: rows.slice(0, LISTE_MAX).map((row) => {
+            const pamId = pamOfAgent.get(String(row.recruteur || ''));
+            return {
+                id: row.id,
+                nom: row.nom,
+                lieu: row.lieu,
+                heures: row.heures,
+                pam: pamId ? (names.get(pamId) || 'PAM') : 'Non rattaché',
+            };
+        }),
+    };
 }
 
 async function compteHier(maintenant) {
@@ -1157,6 +1426,7 @@ module.exports = {
     volumesEquipes,
     presenterInscrits,
     formulerPoint,
+    detailRetard,
     bornesHier,
     bornesJour,
     ecartJour,

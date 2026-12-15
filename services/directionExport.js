@@ -25,6 +25,16 @@ function kpisReseau(reseau) {
     return lignes;
 }
 
+function kpisDateEgale(reseau, fenetre) {
+    const comparaison = reseau && reseau.dateEgale;
+    if (!comparaison || !fenetre) return [];
+    return [
+        { label: `Réseau au ${fenetre.actuel}`, value: comparaison.realise || 0, format: excel.INT },
+        { label: `Réseau au ${fenetre.avant}`, value: comparaison.avant || 0, format: excel.INT },
+        { label: 'Réseau écart à date égale', value: Number.isFinite(comparaison.ecart) ? comparaison.ecart : 0, format: excel.INT },
+    ];
+}
+
 const RYTHME = {
     avance: 'En avance',
     rythme: 'Dans le rythme',
@@ -53,6 +63,9 @@ function lignePam(pam) {
         rythmeDe(pam.mois),
         pam.precedent || 0,
         Number.isFinite(pam.ecart) ? pam.ecart : 0,
+        pam.dateEgale ? pam.dateEgale.realise || 0 : 0,
+        pam.dateEgale ? pam.dateEgale.avant || 0 : 0,
+        pam.dateEgale && Number.isFinite(pam.dateEgale.ecart) ? pam.dateEgale.ecart : 0,
         pam.semestre ? pam.semestre.realise || 0 : 0,
         objectifDe(pam.semestre),
         rythmeDe(pam.semestre),
@@ -75,6 +88,9 @@ const COLONNES_PAM = [
     { header: 'Rythme', width: 16 },
     { header: 'Mois d’avant', width: 14, format: excel.INT, total: 'sum' },
     { header: 'Écart', width: 12, format: excel.INT, total: 'sum' },
+    { header: 'À date égale', width: 14, format: excel.INT, total: 'sum' },
+    { header: 'Mois d’avant à date égale', width: 24, format: excel.INT, total: 'sum' },
+    { header: 'Écart à date égale', width: 18, format: excel.INT, total: 'sum' },
     { header: 'Réalisé 6 mois', width: 15, format: excel.INT, total: 'sum' },
     { header: 'Objectif 6 mois', width: 16, format: excel.INT },
     { header: 'Rythme 6 mois', width: 16 },
@@ -106,7 +122,7 @@ async function classeur(query) {
     const workbook = excel.openWorkbook('Tableau de direction');
     excel.addCover(workbook, {
         title: 'Tableau de direction',
-        lead: `Objectifs en marchands ${String(indicateur).toLowerCase()}. Le mois d’avant et l’écart portent sur le même indicateur. Les renvois, le délai par étape et la couverture portent sur ${periodes.mois || 'le mois'}. Les blocages sont la situation actuelle, au-delà de 24 heures.`,
+        lead: `Objectifs en marchands ${String(indicateur).toLowerCase()}. Le mois d’avant est le mois précédent complet. À date égale compare ${periodes.dateEgale ? `le ${periodes.dateEgale.actuel} au ${periodes.dateEgale.avant}` : 'les mêmes jours'}. Les renvois, le délai par étape et la couverture portent sur ${periodes.mois || 'le mois'}. Les blocages sont la situation actuelle, au-delà de 24 heures.`,
         query,
         kpis: [
             { label: 'Enrôlés', value: production.enroles || 0, format: excel.INT },
@@ -118,6 +134,7 @@ async function classeur(query) {
             { label: 'Moughataas sans enrôlement', value: couverture.vides || 0, format: excel.INT },
             { label: 'Équipes sans enrôlement', value: (data.equipes && data.equipes.vides) || 0, format: excel.INT },
             ...kpisReseau(suivi.reseau),
+            ...kpisDateEgale(suivi.reseau, periodes.dateEgale),
             ...['sam', 'cam', 'pam', 'creation', 'qr'].map((id) => {
                 const noms = { sam: 'Délai SAM (jours)', cam: 'Délai CAM (jours)', pam: 'Délai PAM (jours)', creation: 'Délai création (jours)', qr: 'Délai QR (jours)' };
                 const row = data.etapes && data.etapes[id];
@@ -133,7 +150,7 @@ async function classeur(query) {
         name: 'PAM',
         table: 'DirectionPam',
         title: 'PAM',
-        subtitle: `Indicateur : ${indicateur}     ·     Mois : ${periodes.mois || '—'}     ·     Mois d’avant : ${periodes.precedent || '—'}     ·     Période du tableau : ${excel.periodLabel(query)}`,
+        subtitle: `Indicateur : ${indicateur}     ·     Mois : ${periodes.mois || '—'}     ·     Mois d’avant : ${periodes.precedent || '—'}     ·     À date égale : ${periodes.dateEgale ? `${periodes.dateEgale.actuel} / ${periodes.dateEgale.avant}` : '—'}     ·     Période du tableau : ${excel.periodLabel(query)}`,
         columns: COLONNES_PAM,
         rows: (suivi.pams || []).map(lignePam),
     });

@@ -11,6 +11,16 @@ function stamp(date) {
     return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
 }
 
+router.get('/retard/:etape', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+    try {
+        res.json(await direction.detailRetard(req.params.etape));
+    } catch (err) {
+        if (err && err.statusCode) return res.status(err.statusCode).json({ msg: err.message });
+        console.error(err);
+        return res.status(500).json({ msg: 'Les dossiers en attente n’ont pas pu être préparés.' });
+    }
+});
+
 router.get('/hier/:type', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
         res.json(await direction.detailHier(req.params.type));

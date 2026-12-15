@@ -21,6 +21,16 @@ router.get('/retard/:etape', authMiddleware, roleMiddleware(['admin']), async (r
     }
 });
 
+router.get('/production/:type', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+    try {
+        res.json(await direction.detailProduction(req.params.type, req.query));
+    } catch (err) {
+        if (err && err.statusCode) return res.status(err.statusCode).json({ msg: err.message });
+        console.error(err);
+        return res.status(500).json({ msg: 'Les dossiers de la période n’ont pas pu être préparés.' });
+    }
+});
+
 router.get('/hier/:type', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
         res.json(await direction.detailHier(req.params.type));

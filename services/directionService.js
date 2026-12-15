@@ -1043,6 +1043,51 @@ function dateEgaleReseau(objectifs) {
     };
 }
 
+function triVolumes(a, b) {
+    return b.enroles - a.enroles
+        || b.crees - a.crees
+        || b.livres - a.livres
+        || a.nom.localeCompare(b.nom, 'fr');
+}
+
+function pamsActifsDuMois(source) {
+    const lignes = ((source && source.pam) || [])
+        .filter((row) => (row.enroles || 0) || (row.crees || 0) || (row.livres || 0))
+        .map((row) => ({
+            nom: row.nom || 'PAM',
+            enroles: row.enroles || 0,
+            crees: row.crees || 0,
+            livres: row.livres || 0,
+        }))
+        .sort(triVolumes);
+    return {
+        total: lignes.length,
+        premiere: lignes[0] ? { nom: lignes[0].nom, enroles: lignes[0].enroles } : null,
+        lignes: lignes.slice(0, LISTE_MAX),
+    };
+}
+
+function equipesActivesDuMois(source) {
+    const lignes = (((source && source.equipes && source.equipes.lignes) || []))
+        .filter((row) => (row.enroles || 0) || (row.crees || 0) || (row.livres || 0))
+        .map((row) => ({
+            id: row.id,
+            nom: row.equipe || 'Équipe',
+            commune: row.commune || '',
+            sam: row.sam || 'Aucun SAM',
+            pam: row.pam || 'Aucun PAM',
+            enroles: row.enroles || 0,
+            crees: row.crees || 0,
+            livres: row.livres || 0,
+        }))
+        .sort(triVolumes);
+    return {
+        total: lignes.length,
+        premiere: lignes[0] ? { nom: lignes[0].nom, enroles: lignes[0].enroles } : null,
+        lignes: lignes.slice(0, LISTE_MAX),
+    };
+}
+
 function wilayasDuMois(source) {
     const lignes = ((source && source.wilayas) || [])
         .filter((row) => (row.enroles || 0) || (row.crees || 0) || (row.livres || 0))
@@ -1078,6 +1123,8 @@ function formulerPoint(data) {
     const production = source.production || {};
     const moughataas = moughataasSansEnrolement(source);
     const wilayas = wilayasDuMois(source);
+    const pamsActifs = pamsActifsDuMois(source);
+    const equipesActives = equipesActivesDuMois(source);
     const retards = {};
     ETAPES_RETARD.forEach((etape) => {
         retards[etape] = (blocages[etape] && blocages[etape].total) || 0;
@@ -1113,6 +1160,8 @@ function formulerPoint(data) {
         moughataas: moughataas.vides,
         moughataasVides: moughataas,
         wilayas,
+        pamsActifs,
+        equipesActives,
         sam: sam ? {
             id: sam.id || '',
             nom: sam.nom || 'SAM',
@@ -1188,7 +1237,16 @@ async function detailHier(type) {
     const docs = await Merchant.find(spec.filtre({ $gte: bornes.debut, $lte: bornes.fin }))
         .select('nom region ville agentRecruteurId')
         .lean();
-    const eamOf = await eamDesRecruteurs(docs.map((doc) => doc.agentRecruteurId));
+    return {
+        type,
+        label: spec.label,
+        jour: bornes.label,
+        ...presenterHier(docs, await equipesDesDossiers(docs)),
+    };
+}
+
+async function equipesDesDossiers(docs) {
+    const eamOf = await eamDesRecruteurs((docs || []).map((doc) => doc.agentRecruteurId));
     const eamIds = [...new Set([...eamOf.values()].filter(Boolean))];
     const eams = eamIds.length
         ? await Eam.find({ _id: { $in: eamIds } }).select('nom').lean()
@@ -1198,11 +1256,24 @@ async function detailHier(type) {
     eamOf.forEach((eamId, agentId) => {
         if (eamId) equipeDe.set(agentId, noms.get(eamId) || 'Équipe');
     });
+    return equipeDe;
+}
+
+async function detailProduction(type, query) {
+    const spec = TYPES_HIER[type];
+    if (!spec) {
+        const error = new Error('Production inconnue.');
+        error.statusCode = 404;
+        throw error;
+    }
+    const { start, end } = bounds(query || {});
+    const docs = await Merchant.find(spec.filtre({ $gte: start, $lte: end }))
+        .select('nom region ville agentRecruteurId')
+        .lean();
     return {
         type,
         label: spec.label,
-        jour: bornes.label,
-        ...presenterHier(docs, equipeDe),
+        ...presenterHier(docs, await equipesDesDossiers(docs)),
     };
 }
 
@@ -1434,6 +1505,7 @@ module.exports = {
     build,
     point,
     detailHier,
+    detailProduction,
     detail,
     detailEtape,
     detailSam,

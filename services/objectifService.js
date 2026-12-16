@@ -116,6 +116,7 @@ function present(doc) {
         mois: doc && Number.isInteger(doc.mois) ? doc.mois : null,
         semestre: doc && Number.isInteger(doc.semestre) ? doc.semestre : null,
         annee: doc && Number.isInteger(doc.annee) ? doc.annee : null,
+        jour: doc && Number.isInteger(doc.jour) && doc.jour > 0 ? doc.jour : null,
     };
 }
 
@@ -129,42 +130,49 @@ function jourOuNull(value) {
     return number && number > 0 ? number : null;
 }
 
+function jourCommun(doc) {
+    return doc && Number.isInteger(doc.jour) && doc.jour > 0 ? doc.jour : null;
+}
+
 async function listerJours() {
-    const eams = await Eam.find({ actif: { $ne: false } })
-        .select('nom pamId objectifJour')
-        .sort({ nom: 1 })
-        .lean();
+    const [eams, doc] = await Promise.all([
+        Eam.find({ actif: { $ne: false } }).select('nom pamId').sort({ nom: 1 }).lean(),
+        ObjectifCible.findOne({ cle: CLE }).select('jour').lean(),
+    ]);
+    const jour = jourCommun(doc);
     const pamIds = [...new Set(eams.map((eam) => eam.pamId).filter(Boolean).map(String))];
     const pams = pamIds.length
         ? await Pam.find({ _id: { $in: pamIds } }).select('nom').lean()
         : [];
     const noms = new Map(pams.map((pam) => [String(pam._id), pam.nom || '']));
     return {
+        jour,
         equipes: eams.map((eam) => ({
             id: String(eam._id),
             nom: eam.nom || 'Équipe',
             pam: eam.pamId ? (noms.get(String(eam.pamId)) || '') : '',
-            objectifJour: Number.isInteger(eam.objectifJour) && eam.objectifJour > 0 ? eam.objectifJour : null,
+            objectifJour: jour,
         })),
     };
 }
 
 async function enregistrerJours(body) {
-    const lignes = Array.isArray(body && body.equipes) ? body.equipes : null;
-    if (!lignes) throw fail('La liste des équipes est requise.');
-    for (const ligne of lignes) {
-        const id = ligne && ligne.id ? String(ligne.id) : '';
-        if (!mongoose.Types.ObjectId.isValid(id)) continue;
-        await Eam.updateOne({ _id: id }, { $set: { objectifJour: jourOuNull(ligne.objectifJour) } });
-    }
+    const jour = jourOuNull(body && body.jour);
+    await ObjectifCible.updateOne(
+        { cle: CLE },
+        { $set: { jour }, $setOnInsert: { cle: CLE } },
+        { upsert: true },
+    );
+    await Eam.updateMany({ actif: { $ne: false } }, { $set: { objectifJour: jour } });
     return listerJours();
 }
 
 async function objectifDuJour(eamId) {
     if (!eamId || !mongoose.Types.ObjectId.isValid(String(eamId))) return null;
-    const eam = await Eam.findById(eamId).select('objectifJour actif').lean();
+    const eam = await Eam.findById(eamId).select('actif').lean();
     if (!eam || eam.actif === false) return null;
-    return Number.isInteger(eam.objectifJour) && eam.objectifJour > 0 ? eam.objectifJour : null;
+    const doc = await ObjectifCible.findOne({ cle: CLE }).select('jour').lean();
+    return jourCommun(doc);
 }
 
 async function enregistrer(body) {
@@ -177,7 +185,7 @@ async function enregistrer(body) {
     };
     const doc = await ObjectifCible.findOneAndUpdate(
         { cle: CLE },
-        { cle: CLE, indicateur, ...valeurs },
+        { $set: { indicateur, ...valeurs }, $setOnInsert: { cle: CLE } },
         { upsert: true, new: true, setDefaultsOnInsert: true },
     ).lean();
     return present(doc);

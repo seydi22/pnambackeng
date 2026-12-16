@@ -11,6 +11,22 @@ function fail(res, err) {
     return res.status(500).json({ msg: 'Les objectifs n’ont pas pu être lus.' });
 }
 
+router.get('/equipes', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
+    try {
+        res.json(await objectifs.listerJours());
+    } catch (err) {
+        fail(res, err);
+    }
+});
+
+router.put('/equipes', authMiddleware, roleMiddleware(['admin'], { centralOnly: true }), async (req, res) => {
+    try {
+        res.json(await objectifs.enregistrerJours(req.body || {}));
+    } catch (err) {
+        fail(res, err);
+    }
+});
+
 router.get('/', authMiddleware, roleMiddleware(['admin']), async (req, res) => {
     try {
         res.json(await objectifs.lire());

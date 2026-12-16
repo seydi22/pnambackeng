@@ -36,6 +36,8 @@ const RULES = [
     ['GET', /^\/api\/direction\/etape\/(sam|cam|pam|creation|qr)$/, ['direction', 'dashboard']],
     ['GET', /^\/api\/direction\/pam\/[a-f0-9]{24}$/i, ['direction', 'dashboard']],
     ['GET', /^\/api\/direction\/?$/, ['direction', 'dashboard']],
+    ['GET', /^\/api\/objectifs\/equipes\/?$/, ['parametres']],
+    ['PUT', /^\/api\/objectifs\/equipes\/?$/, ['parametres']],
     ['GET', /^\/api\/objectifs\/?$/, ['direction', 'dashboard', 'parametres']],
     ['PUT', /^\/api\/objectifs\/?$/, ['parametres']],
     ['GET', /^\/api\/merchants\/dashboard-stats$/, ['dashboard']],

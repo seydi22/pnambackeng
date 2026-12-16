@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const ObjectifCible = require('../models/ObjectifMois');
 const Pam = require('../models/Pam');
 const Merchant = require('../models/Merchant');
@@ -121,6 +122,49 @@ function present(doc) {
 async function lire() {
     const doc = await ObjectifCible.findOne({ cle: CLE }).lean();
     return present(doc);
+}
+
+function jourOuNull(value) {
+    const number = entier(value);
+    return number && number > 0 ? number : null;
+}
+
+async function listerJours() {
+    const eams = await Eam.find({ actif: { $ne: false } })
+        .select('nom pamId objectifJour')
+        .sort({ nom: 1 })
+        .lean();
+    const pamIds = [...new Set(eams.map((eam) => eam.pamId).filter(Boolean).map(String))];
+    const pams = pamIds.length
+        ? await Pam.find({ _id: { $in: pamIds } }).select('nom').lean()
+        : [];
+    const noms = new Map(pams.map((pam) => [String(pam._id), pam.nom || '']));
+    return {
+        equipes: eams.map((eam) => ({
+            id: String(eam._id),
+            nom: eam.nom || 'Équipe',
+            pam: eam.pamId ? (noms.get(String(eam.pamId)) || '') : '',
+            objectifJour: Number.isInteger(eam.objectifJour) && eam.objectifJour > 0 ? eam.objectifJour : null,
+        })),
+    };
+}
+
+async function enregistrerJours(body) {
+    const lignes = Array.isArray(body && body.equipes) ? body.equipes : null;
+    if (!lignes) throw fail('La liste des équipes est requise.');
+    for (const ligne of lignes) {
+        const id = ligne && ligne.id ? String(ligne.id) : '';
+        if (!mongoose.Types.ObjectId.isValid(id)) continue;
+        await Eam.updateOne({ _id: id }, { $set: { objectifJour: jourOuNull(ligne.objectifJour) } });
+    }
+    return listerJours();
+}
+
+async function objectifDuJour(eamId) {
+    if (!eamId || !mongoose.Types.ObjectId.isValid(String(eamId))) return null;
+    const eam = await Eam.findById(eamId).select('objectifJour actif').lean();
+    if (!eam || eam.actif === false) return null;
+    return Number.isInteger(eam.objectifJour) && eam.objectifJour > 0 ? eam.objectifJour : null;
 }
 
 async function enregistrer(body) {
@@ -409,6 +453,9 @@ function totalReseau(lignes, cible, bornes, moment) {
 module.exports = {
     lire,
     enregistrer,
+    listerJours,
+    enregistrerJours,
+    objectifDuJour,
     suivis,
     mesure,
     totalReseau,

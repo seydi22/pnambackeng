@@ -22,6 +22,8 @@ const eamSchema = new mongoose.Schema(
             default: undefined,
         },
         actif: { type: Boolean, default: true },
+        /** Enrôlements attendus sur la journée. Vide : pas de cible. */
+        objectifJour: { type: Number, min: 0, default: null },
     },
     { timestamps: true }
 );

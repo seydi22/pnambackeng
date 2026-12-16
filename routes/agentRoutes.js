@@ -4,6 +4,7 @@ const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
 const Agent = require('../models/Agent');
+const objectifs = require('../services/objectifService');
 const Merchant = require('../models/Merchant');
 const authMiddleware = require('../middleware/authMiddleware');
 const jwt = require('jsonwebtoken');
@@ -502,6 +503,17 @@ router.get('/me', authMiddleware, async (req, res) => {
     // req.user contient l\'objet décodé par le middleware
     const agent = await Agent.findById(req.user.id).select('-motDePasse');
     res.json(agent);
+});
+
+router.get('/objectif-jour', authMiddleware, async (req, res) => {
+    try {
+        const agent = await Agent.findById(req.user.id).select('eamId');
+        const objectif = await objectifs.objectifDuJour(agent && agent.eamId);
+        res.json({ objectif });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ msg: 'L’objectif du jour n’a pas pu être lu.' });
+    }
 });
 
 

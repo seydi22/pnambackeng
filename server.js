@@ -59,9 +59,8 @@ app.use(cors({
         if (!origin) return callback(null, true);
         if (allowedOrigins.includes('*')) return callback(null, true);
         if (allowedOrigins.includes(origin)) return callback(null, true);
-        // Dev: Flutter web / ports dynamiques (localhost:xxxxx)
-        if (process.env.NODE_ENV !== 'production' &&
-            /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+        // Flutter web tourne sur un port local qui change à chaque lancement.
+        if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
             return callback(null, true);
         }
         return callback(new Error(`CORS bloque pour l'origine: ${origin}`));

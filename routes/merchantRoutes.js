@@ -22,6 +22,7 @@ const notes = require('../services/notificationService');
 const positions = require('../services/positionService');
 const fraude = require('../services/fraudeService');
 const delaiAlertes = require('../services/delaiAlerteService');
+const tendancesService = require('../services/tendancesService');
 
 const ALLOWED_MERCHANT_SORT_FIELDS = new Set([
     'createdAt',
@@ -415,6 +416,19 @@ router.get(
     async (req, res) => {
         try {
             res.json(await delaiAlertes.list());
+        } catch (err) {
+            console.error(err.message);
+            res.status(500).json({ msg: 'Erreur du serveur.' });
+        }
+    }
+);
+
+router.get(
+    '/dashboard-tendances',
+    [authMiddleware, roleMiddleware(['admin'])],
+    async (req, res) => {
+        try {
+            res.json(await tendancesService.calculer(String(req.query.periode || '30j')));
         } catch (err) {
             console.error(err.message);
             res.status(500).json({ msg: 'Erreur du serveur.' });

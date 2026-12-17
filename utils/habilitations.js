@@ -41,6 +41,7 @@ const RULES = [
     ['GET', /^\/api\/objectifs\/?$/, ['direction', 'dashboard', 'parametres']],
     ['PUT', /^\/api\/objectifs\/?$/, ['parametres']],
     ['GET', /^\/api\/merchants\/dashboard-stats$/, ['dashboard']],
+    ['GET', /^\/api\/merchants\/dashboard-tendances$/, ['dashboard']],
     ['GET', /^\/api\/merchants\/alertes-delai$/, ['dashboard', 'validation']],
     ['GET', /^\/api\/organization\/?$/, ['dashboard', 'organisation', 'rapports']],
     ['GET', /^\/api\/organization\/territoire$/, ['referentiel-geo', 'organisation']],

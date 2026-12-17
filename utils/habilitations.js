@@ -31,7 +31,7 @@ const RULES = [
     ['GET', /^\/api\/assistance\/?$/, ['assistance']],
     ['GET', /^\/api\/assistance\/[a-f0-9]{24}$/i, ['assistance']],
     ['POST', /^\/api\/assistance\/[a-f0-9]{24}$/i, ['assistance']],
-    ['POST', /^\/api\/assistance\/[a-f0-9]{24}\/traiter$/, ['assistance']],
+    ['POST', /^\/api\/assistance\/[a-f0-9]{24}\/cloturer$/, ['assistance']],
     ['GET', /^\/api\/direction\/retard\/(sam|cam|pam|cps|livraison)$/, ['direction', 'dashboard']],
     ['GET', /^\/api\/direction\/production\/(enroles|crees|livres)$/, ['direction', 'dashboard']],
     ['GET', /^\/api\/direction\/hier\/(enroles|crees|livres)$/, ['direction', 'dashboard']],

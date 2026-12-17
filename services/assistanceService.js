@@ -146,6 +146,14 @@ async function publier({ agent, auteur, auteurId, texte, image, vocal, vocalSeco
     return { conversation, message: presenterMessage(message) };
 }
 
+async function suivre(matricule) {
+    const agent = await agentTerrain(matricule);
+    if (!agent) throw new AssistanceError('Matricule introuvable.', 404);
+    const conversation = await AssistanceConversation.findOne({ agentId: agent._id });
+    if (!conversation || !conversation.dernierMessageAt) return { messages: [] };
+    return { messages: await fil(conversation, false) };
+}
+
 async function fil(conversation, pourPortail) {
     const messages = await AssistanceMessage.find({ conversationId: conversation._id }).sort({ createdAt: 1 }).limit(400).lean();
     if (pourPortail) {
@@ -212,12 +220,21 @@ async function repondre(id, auteurId, contenu) {
     return publier({ agent, auteur: 'backoffice', auteurId, ...contenu });
 }
 
-async function traiter(id) {
+async function cloturer(id) {
     const conversation = await AssistanceConversation.findById(id);
     if (!conversation) throw new AssistanceError('Conversation introuvable.', 404);
-    conversation.statut = conversation.statut === 'traitee' ? 'ouverte' : 'traitee';
-    await conversation.save();
-    return { statut: conversation.statut };
+    const messages = await AssistanceMessage.find({ conversationId: conversation._id }).select('image vocal').lean();
+    const dossier = images.uploadDirectory();
+    messages.forEach((message) => {
+        [message.image, message.vocal].filter(Boolean).forEach((fichier) => {
+            const nom = path.basename(String(fichier));
+            if (!nom.startsWith('assistance_')) return;
+            fs.unlink(path.join(dossier, nom), () => {});
+        });
+    });
+    const supprimes = await AssistanceMessage.deleteMany({ conversationId: conversation._id });
+    await conversation.deleteOne();
+    return { supprime: true, messages: supprimes.deletedCount };
 }
 
 async function nonLus() {
@@ -231,10 +248,11 @@ module.exports = {
     conversationDe,
     publier,
     fil,
+    suivre,
     lister,
     ouvrir,
     repondre,
-    traiter,
+    cloturer,
     nonLus,
     presenterMessage,
 };

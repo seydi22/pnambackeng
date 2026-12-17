@@ -11,23 +11,24 @@ const upload = multer({
 });
 
 const FENETRE = 10 * 60 * 1000;
-const PLAFOND = 8;
 const tentatives = new Map();
 
-function limite(req, res, next) {
+function limite(plafond, type) {
+    return function limiteRequete(req, res, next) {
     const maintenant = Date.now();
-    const matricule = String((req.body && req.body.matricule) || '').trim().toLowerCase();
-    const cle = `${req.ip || 'ip'}::${matricule || 'sans'}`;
+    const matricule = String((req.body && req.body.matricule) || req.query.matricule || '').trim().toLowerCase();
+    const cle = `${type}::${req.ip || 'ip'}::${matricule || 'sans'}`;
     const entree = tentatives.get(cle);
     if (!entree || maintenant - entree.debut >= FENETRE) {
         tentatives.set(cle, { debut: maintenant, nombre: 1 });
         return next();
     }
     entree.nombre += 1;
-    if (entree.nombre > PLAFOND) {
+    if (entree.nombre > plafond) {
         return res.status(429).json({ msg: 'Trop de messages. Réessayez dans quelques minutes.' });
     }
     return next();
+    };
 }
 
 function contenu(req) {
@@ -47,12 +48,20 @@ function envoyer(erreur, res) {
     return res.status(statut).json({ msg });
 }
 
-router.post('/signaler', upload.any(), limite, async (req, res) => {
+router.get('/suivi', limite(120, 'lecture'), async (req, res) => {
+    try {
+        return res.json(await assistance.suivre(req.query.matricule));
+    } catch (err) {
+        return envoyer(err, res);
+    }
+});
+
+router.post('/signaler', upload.any(), limite(8, 'envoi'), async (req, res) => {
     try {
         const agent = await assistance.agentTerrain(req.body && req.body.matricule);
         if (!agent) return res.status(404).json({ msg: 'Matricule introuvable. Vérifiez-le, ou connectez-vous.' });
         const resultat = await assistance.publier({ agent, auteur: 'agent', ...contenu(req) });
-        return res.status(201).json({ msg: 'Message envoyé. La réponse sera visible après connexion.', message: resultat.message });
+        return res.status(201).json({ msg: 'Message envoyé. La réponse s’affichera ici.', message: resultat.message });
     } catch (err) {
         return envoyer(err, res);
     }
@@ -116,9 +125,9 @@ router.get('/:id', [authMiddleware, roleMiddleware(['admin'])], async (req, res)
     }
 });
 
-router.post('/:id/traiter', [authMiddleware, roleMiddleware(['admin'])], async (req, res) => {
+router.post('/:id/cloturer', [authMiddleware, roleMiddleware(['admin'])], async (req, res) => {
     try {
-        return res.json(await assistance.traiter(req.params.id));
+        return res.json(await assistance.cloturer(req.params.id));
     } catch (err) {
         return envoyer(err, res);
     }

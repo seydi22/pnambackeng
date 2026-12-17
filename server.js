@@ -117,6 +117,7 @@ app.use('/api/alertes-fraude', require('./routes/fraudeRoutes'));
 app.use('/api/direction', require('./routes/directionRoutes'));
 app.use('/api/objectifs', require('./routes/objectifRoutes'));
 app.use('/api/portal-users', require('./routes/portalUserRoutes'));
+app.use('/api/assistance', require('./routes/assistanceRoutes'));
 
 app.get('/api/performance/export', (req, res) => {
     const queryString = new URLSearchParams(req.query).toString();

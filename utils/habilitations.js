@@ -20,12 +20,18 @@ const HABILITATIONS = [
     { key: 'anti-fraude', label: 'Anti-fraude' },
     { key: 'validation', label: 'Validation marchands' },
     { key: 'rapports', label: 'Rapports' },
+    { key: 'assistance', label: 'Assistance terrain' },
 ];
 
 const KEYS = new Set(HABILITATIONS.map((item) => item.key));
 
 const RULES = [
     ['GET', /^\/api\/logs\/?$/, ['dashboard']],
+    ['GET', /^\/api\/assistance\/compteur$/, ['assistance']],
+    ['GET', /^\/api\/assistance\/?$/, ['assistance']],
+    ['GET', /^\/api\/assistance\/[a-f0-9]{24}$/i, ['assistance']],
+    ['POST', /^\/api\/assistance\/[a-f0-9]{24}$/i, ['assistance']],
+    ['POST', /^\/api\/assistance\/[a-f0-9]{24}\/traiter$/, ['assistance']],
     ['GET', /^\/api\/direction\/retard\/(sam|cam|pam|cps|livraison)$/, ['direction', 'dashboard']],
     ['GET', /^\/api\/direction\/production\/(enroles|crees|livres)$/, ['direction', 'dashboard']],
     ['GET', /^\/api\/direction\/hier\/(enroles|crees|livres)$/, ['direction', 'dashboard']],

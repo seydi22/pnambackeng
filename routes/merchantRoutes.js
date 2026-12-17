@@ -23,6 +23,7 @@ const positions = require('../services/positionService');
 const fraude = require('../services/fraudeService');
 const delaiAlertes = require('../services/delaiAlerteService');
 const tendancesService = require('../services/tendancesService');
+const { estDossierDemo } = require('../utils/demo');
 
 const ALLOWED_MERCHANT_SORT_FIELDS = new Set([
     'createdAt',
@@ -577,6 +578,9 @@ router.post(
             }
             if (merchant.statut !== 'validé_par_superviseur') {
                 return res.status(400).json({ msg: 'Le marchand n est pas en attente de validation finale.' });
+            }
+            if (await estDossierDemo(merchant)) {
+                return res.status(409).json({ msg: 'Dossier de démonstration : il ne peut pas être créé chez Moov Money.' });
             }
 
             // Matrice MSISDN au moment de l'envoi. Elle est stockee, pas injectee dans le SOAP.

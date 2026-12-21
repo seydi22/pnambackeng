@@ -42,6 +42,26 @@ function lockedEnrollmentResponse(res) {
     });
 }
 
+function topOrgDejaCree(merchant) {
+    return String(merchant?.cpsIntegration?.createTopOrg?.resultCode) === '0';
+}
+
+function resultatOperateurOk(result) {
+    const code = String(result?.resultCode || '');
+    return code === '0' || code === 'MANUAL';
+}
+
+function operateurAReessayer(merchant) {
+    if (!topOrgDejaCree(merchant)) return false;
+    const results = merchant?.cpsIntegration?.createOrgOperator?.results || [];
+    const operators = merchant.operators || [];
+    if (!operators.length) return results.some((result) => !resultatOperateurOk(result));
+    return operators.some((operator) => {
+        const found = results.find((result) => result && (result.msisdn === operator.telephone || result.operatorId === operator.telephone));
+        return !found || !resultatOperateurOk(found);
+    });
+}
+
 /** Supprime les XML CPS legacy (mots de passe) encore presents en base. */
 async function scrubLegacyCpsXml(merchantId) {
     if (!merchantId) return;
@@ -573,10 +593,11 @@ router.post(
             if (isMerchantLocked(merchant)) {
                 return lockedEnrollmentResponse(res);
             }
-            if (merchant.statut === 'cree') {
+            const retryOperateur = operateurAReessayer(merchant);
+            if (merchant.statut === 'cree' && !retryOperateur) {
                 return res.json({ msg: 'Marchand déjà créé dans CPS.', merchant });
             }
-            if (merchant.statut !== 'validé_par_superviseur') {
+            if (merchant.statut !== 'validé_par_superviseur' && !retryOperateur) {
                 return res.status(400).json({ msg: 'Le marchand n est pas en attente de validation finale.' });
             }
             if (await estDossierDemo(merchant)) {
@@ -593,7 +614,7 @@ router.post(
             merchant = await Merchant.findOneAndUpdate(
                 {
                     _id: req.params.id,
-                    statut: 'validé_par_superviseur',
+                    statut: retryOperateur ? { $in: ['validé_par_superviseur', 'cree'] } : 'validé_par_superviseur',
                     $or: [
                         { 'cpsIntegration.status': { $ne: 'in_progress' } },
                         { cpsIntegration: { $exists: false } },
@@ -958,17 +979,10 @@ router.post(
                             return operatorId;
                         })(),
                         operatorId,
-                        // Stratégie MSISDN:
-                        // - si le numéro a déjà un compte (precheck), on n'envoie PAS MSISDN (mais on garde notificationMsisdn).
-                        // - sinon, on envoie MSISDN (comportement standard attendu par CPS quand auth=HANDSET/02).
-                        // - override global possible: CPS_OPERATOR_INCLUDE_MSISDN=0 force l'omission, =1 force l'inclusion.
-                        msisdn: (() => {
-                            const override = String(process.env.CPS_OPERATOR_INCLUDE_MSISDN || '').trim();
-                            if (override === '0') return '';
-                            if (override === '1') return operatorMsisdn;
-                            const exists = existingCustomerByMsisdn[operatorMsisdn];
-                            return exists ? '' : operatorMsisdn;
-                        })(),
+                        // Huawei : le MSISDN d'authentification n'est pas obligatoire.
+                        // L'envoyer provoque 3017 « Failed to verify the identity ».
+                        // Le numéro reste dans le KYC Notification Receiving MSISDN.
+                        msisdn: '',
                         roleId,
                         roleEffectiveDate,
                         roleExpiryDate,
@@ -992,40 +1006,48 @@ router.post(
                 });
 
                 if (String(orgOpResp.resultCode) !== '0') {
-                    // Workflow simplifié: on ne bloque plus le marchand si l'opérateur échoue.
-                    // L'opérateur sera géré manuellement via export.
                     operatorHasNonZero = true;
                     continue;
                 }
             }
 
             merchant.cpsIntegration.createOrgOperator = { results: operatorResults };
-            // TopOrg a été créé (ou existait). Même si un opérateur échoue, le marchand peut passer "cree".
-            // On garde la trace via resultCode != 0 ou MANUAL.
+
+            // L'organisation existe, mais un opérateur a échoué : on garde le dossier
+            // relançable. Le prochain essai ne recrée pas le TopOrg.
+            if (operatorHasNonZero) {
+                const failed = operatorResults.find((result) => !resultatOperateurOk(result)) || {};
+                merchant.cpsIntegration.status = 'failed';
+                merchant.cpsIntegration.error = `CreateOrgOperator échec (${failed.operatorId || failed.msisdn || 'opérateur'}): ${failed.resultCode || 'N/A'} ${failed.resultDesc || ''}`.trim();
+                await merchant.save();
+                await scrubLegacyCpsXml(merchant._id);
+                return res.status(502).json({ msg: merchant.cpsIntegration.error, merchant });
+            }
+
             merchant.cpsIntegration.status = 'success';
-            merchant.cpsIntegration.error = operatorHasNonZero || operatorHasManual
-                ? 'TopOrg OK. Certains opérateurs doivent être créés manuellement (export) ou ont échoué en création automatique.'
+            merchant.cpsIntegration.error = operatorHasManual
+                ? 'TopOrg OK. Certains opérateurs doivent être créés manuellement (export).'
                 : '';
 
-            // === Finalisation workflow ===
+            const dejaCree = merchant.statut === STATUT_CREE;
             merchant.statut = STATUT_CREE;
-            merchant.validatedAt = Date.now();
+            if (!dejaCree) merchant.validatedAt = Date.now();
             merchant.rejectionReason = '';
 
             await merchant.save();
             await scrubLegacyCpsXml(merchant._id);
 
-            if (merchant.agentRecruteurId) {
+            if (!dejaCree && merchant.agentRecruteurId) {
                 await Agent.findByIdAndUpdate(merchant.agentRecruteurId, { $inc: { 'performance.validations': 1 } });
             }
 
-            if (operatorHasNonZero || operatorHasManual) {
+            if (operatorHasManual) {
                 return res.json({
                     msg: 'Top organisation créée. Un ou plusieurs opérateurs sont à créer manuellement (via export/SP Portal).',
                     merchant,
                 });
             }
-            return res.json({ msg: 'Marchand créé dans CPS avec succès.', merchant });
+            return res.json({ msg: retryOperateur ? 'Opérateur créé dans CPS avec succès.' : 'Marchand créé dans CPS avec succès.', merchant });
         } catch (err) {
             console.error(err.message);
             res.status(500).send('Erreur du serveur.');
@@ -1269,9 +1291,13 @@ router.get(
     [authMiddleware, roleMiddleware(['admin'])],
     async (req, res) => {
         try {
-            const merchants = await Merchant.find({ statut: 'validé_par_superviseur' })
-                .populate('agentRecruteurId', 'matricule nom prenom');
-            res.json(merchants);
+            const merchants = await Merchant.find({
+                $or: [
+                    { statut: 'validé_par_superviseur' },
+                    { statut: STATUT_CREE, 'cpsIntegration.createTopOrg.resultCode': '0' },
+                ],
+            }).populate('agentRecruteurId', 'matricule nom prenom');
+            res.json(merchants.filter((merchant) => merchant.statut === 'validé_par_superviseur' || operateurAReessayer(merchant)));
         } catch (err) {
             console.error(err.message);
             res.status(500).send('Erreur du serveur.');

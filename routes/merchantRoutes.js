@@ -677,7 +677,7 @@ router.post(
             // ShortCode: générer UNE SEULE FOIS, puis ne plus changer.
             if (!merchant.shortCode) {
                 const lastMerchant = await Merchant.findOne({ shortCode: { $exists: true } }).sort({ shortCode: -1 });
-                let newShortCode = "004043";
+                let newShortCode = "200008";
                 if (lastMerchant && lastMerchant.shortCode) {
                     const incremented = (parseInt(lastMerchant.shortCode, 10) + 1).toString().padStart(6, '0');
                     newShortCode = incremented;

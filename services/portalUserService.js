@@ -1,6 +1,15 @@
 const bcrypt = require('bcryptjs');
 const Agent = require('../models/Agent');
 const { HABILITATIONS, sanitize } = require('../utils/habilitations');
+const { assertPasswordPolicy } = require('../utils/passwordPolicy');
+
+function assertPortalPassword(motDePasse, matricule) {
+    try {
+        assertPasswordPolicy(motDePasse, { matricule });
+    } catch (err) {
+        throw new PortalError(err.message);
+    }
+}
 
 class PortalError extends Error {
     constructor(message, statusCode = 400) {
@@ -29,9 +38,7 @@ async function create({ nom, prenom, matricule, motDePasse, habilitations }) {
     const code = String(matricule || '').trim();
     const keys = sanitize(habilitations);
     if (!code) throw new PortalError('Le matricule est requis.');
-    if (!String(motDePasse || '') || String(motDePasse).length < 6) {
-        throw new PortalError('Le mot de passe doit contenir au moins 6 caractères.');
-    }
+    assertPortalPassword(motDePasse, code);
     if (!keys.length) throw new PortalError('Cochez au moins une habilitation.');
     const existing = await Agent.findOne({ matricule: code }).select('_id');
     if (existing) throw new PortalError('Ce matricule existe déjà.');
@@ -60,8 +67,11 @@ async function update(id, { nom, prenom, motDePasse, habilitations, actif }) {
     }
     if (actif != null) agent.actif = Boolean(actif);
     if (motDePasse) {
-        if (String(motDePasse).length < 6) throw new PortalError('Le mot de passe doit contenir au moins 6 caractères.');
+        assertPortalPassword(motDePasse, agent.matricule);
         agent.motDePasse = await bcrypt.hash(String(motDePasse), 10);
+        agent.tokenVersion = (agent.tokenVersion || 0) + 1;
+        agent.failedLoginCount = 0;
+        agent.lockUntil = null;
     }
     await agent.save();
     return present(agent);
@@ -85,9 +95,7 @@ async function listLogisticiens() {
 async function createLogisticien({ nom, prenom, matricule, motDePasse }) {
     const code = String(matricule || '').trim();
     if (!code) throw new PortalError('Le matricule est requis.');
-    if (!String(motDePasse || '') || String(motDePasse).length < 6) {
-        throw new PortalError('Le mot de passe doit contenir au moins 6 caractères.');
-    }
+    assertPortalPassword(motDePasse, code);
     const existing = await Agent.findOne({ matricule: code }).select('_id');
     if (existing) throw new PortalError('Ce matricule existe déjà.');
     const agent = await Agent.create({
@@ -110,8 +118,11 @@ async function updateLogisticien(id, { nom, prenom, motDePasse, actif }) {
     if (prenom != null) agent.prenom = String(prenom).trim();
     if (actif != null) agent.actif = Boolean(actif);
     if (motDePasse) {
-        if (String(motDePasse).length < 6) throw new PortalError('Le mot de passe doit contenir au moins 6 caractères.');
+        assertPortalPassword(motDePasse, agent.matricule);
         agent.motDePasse = await bcrypt.hash(String(motDePasse), 10);
+        agent.tokenVersion = (agent.tokenVersion || 0) + 1;
+        agent.failedLoginCount = 0;
+        agent.lockUntil = null;
     }
     await agent.save();
     return presentLogisticien(agent);

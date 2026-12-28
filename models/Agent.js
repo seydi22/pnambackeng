@@ -18,6 +18,10 @@ const agentSchema = new mongoose.Schema({
     },
     /** false = compte desactive, la connexion est refusee. Absent = actif (comptes V1). */
     actif: { type: Boolean, default: true },
+    failedLoginCount: { type: Number, default: 0 },
+    lockUntil: { type: Date, default: null },
+    /** Incremente a chaque changement de mot de passe pour invalider les jetons deja emis. */
+    tokenVersion: { type: Number, default: 0 },
     role: {
         type: String,
         enum: ['agent', 'superviseur', 'admin', 'pam', 'cam', 'sam', 'aam', 'backoffice', 'logisticien'],

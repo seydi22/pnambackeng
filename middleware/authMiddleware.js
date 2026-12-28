@@ -24,11 +24,15 @@ module.exports = async function (req, res, next) {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
         req.user = decoded.user;
 
-        if (req.user && req.user.role === 'aam') {
-            const agent = await Agent.findById(req.user.id).select('sessionStamp actif');
-            if (!agent || agent.actif === false) {
-                return res.status(401).json({ msg: 'Compte desactive.', code: 'session_replaced' });
-            }
+        const agent = await Agent.findById(req.user.id).select('sessionStamp actif tokenVersion role');
+        if (!agent || agent.actif === false) {
+            return res.status(401).json({ msg: 'Compte desactive.', code: 'session_replaced' });
+        }
+        if ((req.user.tokenVersion || 0) !== (agent.tokenVersion || 0)) {
+            return res.status(401).json({ msg: 'Session expiree. Reconnectez-vous.', code: 'session_replaced' });
+        }
+
+        if (req.user.role === 'aam') {
             if (!req.user.sessionStamp || agent.sessionStamp !== req.user.sessionStamp) {
                 return res.status(401).json({
                     msg: 'Une autre connexion utilise le compte de l equipe. Reconnectez-vous.',

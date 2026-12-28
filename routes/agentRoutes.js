@@ -18,6 +18,21 @@ const { STATUT_CREE } = require('../utils/merchantStatus');
 const loginRateLimit = require('../middleware/loginRateLimit');
 const { normalizeMoovMsisdn, isValidMoovMsisdn } = require('../utils/normalizeMsisdn');
 const { isFieldSupervisor, FIELD_AGENT_ROLES } = require('../utils/roles');
+const { assertPasswordPolicy } = require('../utils/passwordPolicy');
+
+function rejectWeakPassword(res, password, matricule) {
+    try {
+        assertPasswordPolicy(password, { matricule });
+        return false;
+    } catch (err) {
+        res.status(400).json({ msg: err.message });
+        return true;
+    }
+}
+
+function bumpTokenVersion(agent) {
+    agent.tokenVersion = (agent.tokenVersion || 0) + 1;
+}
 
 const ROLES_AUTORISES = ['agent', 'superviseur', 'admin'];
 
@@ -34,6 +49,8 @@ router.post('/register', authMiddleware, roleMiddleware(['admin']), async (req, 
     if (!matricule || !motDePasse || !affiliation) {
         return res.status(400).json({ msg: 'matricule, motDePasse et affiliation sont requis.' });
     }
+
+    if (rejectWeakPassword(res, motDePasse, matricule)) return;
 
     if (!ROLES_AUTORISES.includes(role)) {
         return res.status(400).json({ msg: 'Role invalide.' });
@@ -84,18 +101,28 @@ router.post('/login', loginRateLimit, async (req, res) => {
         const agent = await Agent.findOne({ matricule }).select('+motDePasse');
 
         if (!agent) {
+            loginRateLimit.recordLoginFailure(req);
             return res.status(401).json({ msg: 'Identifiants invalides.' });
+        }
+
+        if (loginRateLimit.isAccountLocked(agent)) {
+            loginRateLimit.recordLoginFailure(req);
+            return res.status(429).json({ msg: 'Trop de tentatives de connexion. Reessayez plus tard.' });
         }
 
         const isMatch = await agent.matchPassword(motDePasse);
 
         if (!isMatch) {
+            loginRateLimit.recordLoginFailure(req);
+            await loginRateLimit.registerAccountFailure(agent);
             return res.status(401).json({ msg: 'Identifiants invalides.' });
         }
 
         if (agent.actif === false) {
             return res.status(403).json({ msg: 'Compte desactive.' });
         }
+
+        await loginRateLimit.registerAccountSuccess(agent);
 
         if (!process.env.JWT_SECRET) {
             console.error('JWT_SECRET manquant');
@@ -113,6 +140,7 @@ router.post('/login', loginRateLimit, async (req, res) => {
                 role: agent.role,
                 affiliation: agent.affiliation,
                 matricule: agent.matricule,
+                tokenVersion: agent.tokenVersion || 0,
                 ...(agent.role === 'aam' ? { sessionStamp: agent.sessionStamp } : {}),
             }
         };
@@ -219,7 +247,7 @@ router.post(
         authMiddleware,
         roleMiddleware(['superviseur', 'admin']),
         check('matricule', 'Le matricule est requis').not().isEmpty(),
-        check('motDePasse', 'Le mot de passe doit contenir au moins 6 caractères').isLength({ min: 6 })
+        check('motDePasse', 'Le mot de passe doit contenir au moins 10 caractères').isLength({ min: 10 })
     ],
     async (req, res) => {
         const errors = validationResult(req);
@@ -230,6 +258,7 @@ router.post(
         const { matricule, motDePasse, affiliation, moovMoneyMsisdn } = req.body;
 
         try {
+            assertPasswordPolicy(motDePasse, { matricule });
             let agent = await Agent.findOne({ matricule });
             if (agent) {
                 return res.status(400).json({ msg: 'L\'agent existe déjà.' });
@@ -283,6 +312,9 @@ router.post(
             await agent.save();
             res.json({ msg: 'Agent créé avec succès', agent: sanitizeAgent(agent) });
         } catch (err) {
+            if (err.statusCode === 400) {
+                return res.status(400).json({ msg: err.message });
+            }
             console.error(err.message);
             res.status(500).send('Erreur du serveur.');
         }
@@ -308,8 +340,17 @@ router.put('/change-password', authMiddleware, async (req, res) => {
             return res.status(400).json({ msg: "L'ancien mot de passe est incorrect." });
         }
 
+        try {
+            assertPasswordPolicy(nouveauMotDePasse, { matricule: agent.matricule });
+        } catch (policyErr) {
+            return res.status(400).json({ msg: policyErr.message });
+        }
+
         const salt = await bcrypt.genSalt(10);
         agent.motDePasse = await bcrypt.hash(nouveauMotDePasse, salt);
+        bumpTokenVersion(agent);
+        agent.failedLoginCount = 0;
+        agent.lockUntil = null;
 
         await agent.save();
 
@@ -400,8 +441,16 @@ router.put(
             }
 
             if (motDePasse) {
+                try {
+                    assertPasswordPolicy(motDePasse, { matricule: agent.matricule });
+                } catch (policyErr) {
+                    return res.status(400).json({ msg: policyErr.message });
+                }
                 const salt = await bcrypt.genSalt(10);
                 agent.motDePasse = await bcrypt.hash(motDePasse, salt);
+                bumpTokenVersion(agent);
+                agent.failedLoginCount = 0;
+                agent.lockUntil = null;
             }
 
             if (moovMoneyMsisdn != null && String(moovMoneyMsisdn).trim() !== '') {

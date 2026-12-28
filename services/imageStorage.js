@@ -110,12 +110,10 @@ function imageFileFilter(_req, file, cb) {
     const allowed = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
     const mime = String(file.mimetype || '').toLowerCase();
     const name = String(file.originalname || '').toLowerCase();
-    const looksLikeImage =
-        /\.(jpe?g|png|webp)$/i.test(name) ||
-        mime === 'application/octet-stream' ||
-        mime === '' ||
-        mime === 'binary/octet-stream';
-    if (allowed.has(mime) || looksLikeImage) return cb(null, true);
+    const namedImage = /\.(jpe?g|png|webp)$/i.test(name);
+    if (allowed.has(mime) || (namedImage && (mime === '' || mime === 'application/octet-stream' || mime === 'binary/octet-stream'))) {
+        return cb(null, true);
+    }
     return cb(new Error('Type de fichier non autorise. Images JPEG, PNG ou WebP uniquement.'));
 }
 

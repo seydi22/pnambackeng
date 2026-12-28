@@ -9,6 +9,15 @@ const { ORG_ROLES } = require('../utils/roles');
 const { isNouakchott } = require('../data/territoires');
 const geo = require('./geoReferentielService');
 const { normalizeMoovMsisdn, isValidMoovMsisdn } = require('../utils/normalizeMsisdn');
+const { assertPasswordPolicy } = require('../utils/passwordPolicy');
+
+function assertOrgPassword(motDePasse, matricule) {
+    try {
+        assertPasswordPolicy(motDePasse, { matricule });
+    } catch (err) {
+        throw new OrgError(err.message);
+    }
+}
 
 class OrgError extends Error {
     constructor(message, statusCode = 400) {
@@ -315,9 +324,7 @@ function assertIdentity(seat, label) {
     if (missing) {
         throw new OrgError(`${label} : renseignez le nom, le prenom, le NNI, le MSISDN et le mot de passe.`);
     }
-    if (String(seat.motDePasse).length < 6) {
-        throw new OrgError('Le mot de passe doit contenir au moins 6 caracteres.');
-    }
+    assertOrgPassword(seat.motDePasse, seat.matricule);
     assertNni(seat.nni);
     return true;
 }
@@ -369,9 +376,7 @@ function assertTeamLogin(equipe) {
     const matricule = clean(equipe && equipe.matricule);
     const motDePasse = equipe && equipe.motDePasse != null ? String(equipe.motDePasse) : '';
     if (!matricule || !motDePasse) return false;
-    if (motDePasse.length < 6) {
-        throw new OrgError('Le mot de passe du compte equipe doit contenir au moins 6 caracteres.');
-    }
+    assertOrgPassword(motDePasse, matricule);
     return true;
 }
 
@@ -417,9 +422,7 @@ async function createEam({ pamId, samId, sam, equipe, membres }) {
         throw new OrgError('Un SAM est requis pour l equipe.');
     }
     const motDePasse = equipe && equipe.motDePasse != null ? String(equipe.motDePasse) : '';
-    if (motDePasse.length < 6) {
-        throw new OrgError('Le mot de passe du compte equipe doit contenir au moins 6 caracteres.');
-    }
+    assertOrgPassword(motDePasse, equipe && equipe.matricule);
     const normalizedMembers = await normalizeMembers(membres);
     const pam = await loadPam(pamId);
     if (!hasTerritory(pam)) {
@@ -537,9 +540,7 @@ async function createOrgUser(body) {
     if (!matricule || !nom || !prenom || !motDePasse) {
         throw new OrgError('Matricule, nom, prenom et mot de passe sont requis.');
     }
-    if (motDePasse.length < 6) {
-        throw new OrgError('Le mot de passe doit contenir au moins 6 caracteres.');
-    }
+    assertOrgPassword(motDePasse, matricule);
     if (!ORG_ROLES.includes(role)) {
         throw new OrgError('Role invalide. Roles autorises : pam, cam, sam, aam.');
     }
@@ -605,11 +606,12 @@ async function updateOrgUser(id, body) {
     }
     if (body.motDePasse) {
         const motDePasse = String(body.motDePasse);
-        if (motDePasse.length < 6) {
-            throw new OrgError('Le mot de passe doit contenir au moins 6 caracteres.');
-        }
+        assertOrgPassword(motDePasse, user.matricule);
         const salt = await bcrypt.genSalt(10);
         user.motDePasse = await bcrypt.hash(motDePasse, salt);
+        user.tokenVersion = (user.tokenVersion || 0) + 1;
+        user.failedLoginCount = 0;
+        user.lockUntil = null;
     }
 
     const nextRole = body.role ? clean(body.role) : user.role;

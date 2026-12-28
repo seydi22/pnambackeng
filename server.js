@@ -27,6 +27,11 @@ if (!process.env.JWT_SECRET) {
     process.exit(1);
 }
 
+if (String(process.env.JWT_SECRET).length < 32) {
+    console.error('Erreur: JWT_SECRET doit contenir au moins 32 caracteres.');
+    process.exit(1);
+}
+
 const app = express();
 const PORT = process.env.PORT || 5000;
 

@@ -82,7 +82,7 @@ router.get('/version', async (req, res) => {
 router.put(
     '/version',
     authMiddleware,
-    roleMiddleware(['admin']),
+    roleMiddleware(['admin'], { centralOnly: true }),
     async (req, res) => {
         try {
             const {

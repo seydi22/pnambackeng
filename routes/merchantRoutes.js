@@ -7,6 +7,7 @@ const authMiddleware = require('../middleware/authMiddleware'); // Middleware po
 const roleMiddleware = require('../middleware/roleMiddleware'); // Importez le middleware
 const Agent = require('../models/Agent'); // Ajoutez cette ligne pour importer le modèle Agent
 const { createMerchantUpload } = require('../services/imageStorage');
+const { assertEnrollmentPhotos, assertRealImage, missingStoredPhotos, removeUploadedFiles } = require('../utils/enrollmentPhotos');
 const xlsx = require('xlsx'); // <--- Assurez-vous que cette ligne est bien présente !
 const moment = require('moment');
 const crypto = require('crypto');
@@ -132,8 +133,11 @@ router.post(
         const photoPasseportUrl = files.photoPasseport ? files.photoPasseport[0].path : null;
         const photoEnseigneUrl = files.photoEnseigne ? files.photoEnseigne[0].path : null;
 
-        if (!photoEnseigneUrl) {
-            return res.status(400).json({ msg: 'La photo enseigne est obligatoire.' });
+        try {
+            await assertEnrollmentPhotos(files, typePiece);
+        } catch (photoErr) {
+            removeUploadedFiles(files);
+            return res.status(photoErr.statusCode || 400).json({ msg: photoErr.message });
         }
 
         let parsedOperators = [];
@@ -1707,23 +1711,38 @@ router.put(
 
             // Mettre à jour les images si de nouveaux fichiers sont uploadés
             if (req.files) {
-                if (req.files['pieceIdentiteRecto']) {
-                    merchant.pieceIdentite.cniRectoUrl = req.files['pieceIdentiteRecto'][0].path;
-                }
-                if (req.files['pieceIdentiteVerso']) {
-                    merchant.pieceIdentite.cniVersoUrl = req.files['pieceIdentiteVerso'][0].path;
-                }
-                if (req.files['photoPasseport']) {
-                    merchant.pieceIdentite.passeportUrl = req.files['photoPasseport'][0].path;
-                }
-                if (req.files['photoEnseigne']) {
-                    merchant.photoEnseigneUrl = req.files['photoEnseigne'][0].path;
+                try {
+                    if (req.files['pieceIdentiteRecto']) {
+                        await assertRealImage(req.files['pieceIdentiteRecto'][0], 'Le recto de la piece d identite');
+                        merchant.pieceIdentite.cniRectoUrl = req.files['pieceIdentiteRecto'][0].path;
+                    }
+                    if (req.files['pieceIdentiteVerso']) {
+                        await assertRealImage(req.files['pieceIdentiteVerso'][0], 'Le verso de la piece d identite');
+                        merchant.pieceIdentite.cniVersoUrl = req.files['pieceIdentiteVerso'][0].path;
+                    }
+                    if (req.files['photoPasseport']) {
+                        await assertRealImage(req.files['photoPasseport'][0], 'La photo du passeport');
+                        merchant.pieceIdentite.passeportUrl = req.files['photoPasseport'][0].path;
+                    }
+                    if (req.files['photoEnseigne']) {
+                        await assertRealImage(req.files['photoEnseigne'][0], 'La photo enseigne');
+                        merchant.photoEnseigneUrl = req.files['photoEnseigne'][0].path;
+                    }
+                } catch (photoErr) {
+                    removeUploadedFiles(req.files);
+                    return res.status(photoErr.statusCode || 400).json({ msg: photoErr.message });
                 }
             }
             
             // Mettre à jour le type de pièce si fourni
             if (req.body.typePiece) {
                 merchant.pieceIdentite.type = req.body.typePiece;
+            }
+
+            const missingPhoto = missingStoredPhotos(merchant);
+            if (missingPhoto) {
+                removeUploadedFiles(req.files);
+                return res.status(400).json({ msg: missingPhoto });
             }
 
             // Mettre à jour les champs de suivi et le statut

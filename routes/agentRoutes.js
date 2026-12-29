@@ -92,7 +92,8 @@ router.post('/register', authMiddleware, roleMiddleware(['admin']), async (req, 
 
 router.post('/login', loginRateLimit, async (req, res) => {
     try {
-        const { matricule, motDePasse } = req.body;
+        const matricule = typeof req.body.matricule === 'string' ? req.body.matricule.trim() : '';
+        const motDePasse = typeof req.body.motDePasse === 'string' ? req.body.motDePasse : '';
 
         if (!matricule || !motDePasse) {
             return res.status(400).json({ msg: 'Matricule et mot de passe requis.' });

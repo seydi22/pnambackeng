@@ -10,7 +10,7 @@ const { escapeRegex } = require("../utils/escapeRegex");
 const getLogs = asyncHandler(async (req, res) => {
   const page = Number(req.query.page) || 1;
   const limit = Math.min(Number(req.query.limit) || 15, 100);
-  const search = req.query.search || "";
+  const search = typeof req.query.search === "string" ? req.query.search : "";
 
   const query = search
     ? {
@@ -21,6 +21,7 @@ const getLogs = asyncHandler(async (req, res) => {
           { action: { $regex: escapeRegex(search), $options: "i" } },
           { cible: { $regex: escapeRegex(search), $options: "i" } },
           { detail: { $regex: escapeRegex(search), $options: "i" } },
+          { ipAddress: { $regex: escapeRegex(search), $options: "i" } },
         ],
       }
     : {};

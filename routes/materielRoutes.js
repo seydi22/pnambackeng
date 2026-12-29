@@ -37,6 +37,38 @@ router.get('/mien', authMiddleware, roleMiddleware(['aam']), async (req, res) =>
     }
 });
 
+router.get('/consommables', ...stock, async (req, res) => {
+    try {
+        res.json(await materiels.listConsommables());
+    } catch (err) {
+        handleError(res, err);
+    }
+});
+
+router.post('/consommables/entree', ...stock, async (req, res) => {
+    try {
+        res.status(201).json(await materiels.entrerConsommable(req.body || {}));
+    } catch (err) {
+        handleError(res, err);
+    }
+});
+
+router.post('/consommables/ajustement', ...stock, async (req, res) => {
+    try {
+        res.json(await materiels.ajusterConsommable(req.body || {}));
+    } catch (err) {
+        handleError(res, err);
+    }
+});
+
+router.post('/entree-lot', ...stock, async (req, res) => {
+    try {
+        res.status(201).json(await materiels.creerLot(req.body || {}));
+    } catch (err) {
+        handleError(res, err);
+    }
+});
+
 router.get('/kits', ...stock, async (req, res) => {
     try {
         res.json(await materiels.listKits());

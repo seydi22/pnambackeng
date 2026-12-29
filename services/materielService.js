@@ -4,6 +4,7 @@ const Agent = require('../models/Agent');
 const Eam = require('../models/Eam');
 const Materiel = require('../models/Materiel');
 const Kit = require('../models/Kit');
+const Consommable = require('../models/Consommable');
 const { notifyMateriel } = require('./notificationService');
 
 const ETAT_LABEL = {
@@ -16,8 +17,16 @@ const ETAT_LABEL = {
 };
 
 const TYPE_LABEL = {
-    maitre: 'Appareil maître',
-    tiers: 'Accessoire',
+    maitre: 'Tablette',
+    tiers: 'Imprimante',
+};
+
+const PAPIER_DEFAUT = {
+    reference: 'PAPIER_58',
+    nom: 'Rouleau papier thermique 58 mm',
+    unite: 'rouleau',
+    quantite: 0,
+    seuilAlerte: 20,
 };
 
 const MOTIF_LABEL = {
@@ -104,7 +113,7 @@ async function create({ code, marque, modele, type }) {
     if (!clean) throw new MaterielError('L’IMEI ou le numéro de série est requis.');
     if (brand.length < 2) throw new MaterielError('La marque est requise.');
     if (model.length < 1) throw new MaterielError('Le modèle est requis.');
-    if (!kind) throw new MaterielError('Le type doit être un appareil maître ou un accessoire.');
+    if (!kind) throw new MaterielError('Le type doit être une tablette ou une imprimante.');
     const existing = await Materiel.findOne({ code: clean }).select('_id');
     if (existing) throw new MaterielError('Cet IMEI ou numéro de série existe déjà.');
     const item = await Materiel.create({
@@ -116,6 +125,81 @@ async function create({ code, marque, modele, type }) {
         etat: 'en_stock',
     });
     return present(item);
+}
+
+async function creerLot({ type, marque, modele, codes }) {
+    await migrateLegacy();
+    const unique = [...new Set((codes || []).map(cleanCode).filter(Boolean))];
+    if (!unique.length) throw new MaterielError('Scannez au moins un IMEI ou un numéro de série.');
+    const existants = await Materiel.find({ code: { $in: unique } }).select('code');
+    if (existants.length) {
+        throw new MaterielError(`Déjà en stock : ${existants.map((item) => item.code).join(', ')}.`);
+    }
+    const crees = [];
+    for (const code of unique) {
+        crees.push(await create({ code, marque, modele, type }));
+    }
+    return { crees: crees.length, lignes: crees };
+}
+
+function presentConsommable(item) {
+    const quantite = Number(item.quantite) || 0;
+    const seuilAlerte = Number(item.seuilAlerte) || 0;
+    return {
+        _id: item._id,
+        reference: item.reference,
+        nom: item.nom,
+        unite: item.unite || 'rouleau',
+        quantite,
+        seuilAlerte,
+        alerte: quantite <= seuilAlerte,
+    };
+}
+
+async function assurerPapier() {
+    await Consommable.updateOne(
+        { reference: PAPIER_DEFAUT.reference },
+        { $setOnInsert: PAPIER_DEFAUT },
+        { upsert: true }
+    );
+}
+
+async function listConsommables() {
+    await assurerPapier();
+    const items = await Consommable.find().sort({ nom: 1 }).lean();
+    return items.map(presentConsommable);
+}
+
+async function entrerConsommable({ reference, quantite }) {
+    await assurerPapier();
+    const ref = String(reference || PAPIER_DEFAUT.reference).trim().toUpperCase();
+    const ajout = Number(quantite);
+    if (!Number.isInteger(ajout) || ajout <= 0) {
+        throw new MaterielError('Indiquez une quantité entière supérieure à 0.');
+    }
+    const item = await Consommable.findOneAndUpdate(
+        { reference: ref },
+        { $inc: { quantite: ajout } },
+        { new: true }
+    );
+    if (!item) throw new MaterielError('Cette référence de consommable est introuvable.', 404);
+    return presentConsommable(item);
+}
+
+async function ajusterConsommable({ reference, quantite }) {
+    await assurerPapier();
+    const ref = String(reference || PAPIER_DEFAUT.reference).trim().toUpperCase();
+    const delta = Number(quantite);
+    if (!Number.isInteger(delta) || delta === 0) {
+        throw new MaterielError('Indiquez un ajustement entier, positif ou négatif.');
+    }
+    const item = await Consommable.findOne({ reference: ref });
+    if (!item) throw new MaterielError('Cette référence de consommable est introuvable.', 404);
+    const suivant = (Number(item.quantite) || 0) + delta;
+    if (suivant < 0) throw new MaterielError('Le stock de papier ne peut pas devenir négatif.');
+    item.quantite = suivant;
+    await item.save();
+    return presentConsommable(item);
 }
 
 function headerIndex(headers) {
@@ -324,6 +408,7 @@ async function presentKit(kit) {
         etatLabel: KIT_LABEL[kit.etat] || kit.etat,
         eamId: eam ? eam._id : (kit.eamId && kit.eamId._id ? kit.eamId._id : kit.eamId),
         equipe: eam ? eam.nom : '',
+        papierQuantite: Number(kit.papierQuantite) || 0,
         lignes: (kit.materielIds || []).map((id) => present(byId.get(String(id)) || { _id: id, code: '', designation: 'Retiré', etat: 'en_stock', type: 'tiers' })),
     };
 }
@@ -333,25 +418,58 @@ async function listKits() {
     return Promise.all(kits.map((kit) => presentKit(kit)));
 }
 
-async function creerKit({ nom, codes }) {
+async function creerKit({ nom, codes, papierQuantite, reference }) {
     await migrateLegacy();
+    await assurerPapier();
     const name = cleanKitNom(nom);
     if (name.length < 3) throw new MaterielError('Donnez un identifiant de kit, par exemple KIT_NOUAKCHOTT_12.');
     const uniqueCodes = [...new Set((codes || []).map(cleanCode).filter(Boolean))];
-    if (uniqueCodes.length < 2) throw new MaterielError('Un kit regroupe au moins deux équipements, par exemple une tablette et une imprimante.');
+    if (uniqueCodes.length < 2) throw new MaterielError('Un kit regroupe au moins une tablette et une imprimante.');
     const items = await Materiel.find({ code: { $in: uniqueCodes } });
     if (items.length !== uniqueCodes.length) throw new MaterielError('Un code scanné ne correspond à aucun équipement en stock.');
     const bloque = items.find((item) => item.etat !== 'en_stock');
     if (bloque) throw new MaterielError(`${bloque.code} n’est pas disponible en stock.`);
+    if (!items.some((item) => item.type === 'maitre') || !items.some((item) => item.type === 'tiers')) {
+        throw new MaterielError('Un kit doit contenir une tablette et une imprimante.');
+    }
     const deja = await Kit.findOne({
         materielIds: { $in: items.map((item) => item._id) },
         etat: { $in: ['pret', 'en_transit'] },
     }).select('nom');
     if (deja) throw new MaterielError(`Un équipement est déjà dans le kit ${deja.nom}.`);
+    const papier = Number(papierQuantite);
+    if (!Number.isInteger(papier) || papier < 0) {
+        throw new MaterielError('Indiquez le nombre de rouleaux de papier, 0 ou plus.');
+    }
+    const ref = String(reference || PAPIER_DEFAUT.reference).trim().toUpperCase();
+    const consommable = await Consommable.findOne({ reference: ref });
+    if (!consommable) throw new MaterielError('Cette référence de papier est introuvable.', 404);
+    if (papier > 0 && (Number(consommable.quantite) || 0) < papier) {
+        throw new MaterielError(`Stock de papier insuffisant : ${consommable.quantite} ${consommable.unite} disponible(s).`);
+    }
+    if (papier > 0) {
+        const reserve = await Consommable.findOneAndUpdate(
+            { _id: consommable._id, quantite: { $gte: papier } },
+            { $inc: { quantite: -papier } },
+            { new: true }
+        );
+        if (!reserve) {
+            throw new MaterielError(`Stock de papier insuffisant : ${consommable.quantite} ${consommable.unite} disponible(s).`);
+        }
+    }
     try {
-        const kit = await Kit.create({ nom: name, materielIds: items.map((item) => item._id), etat: 'pret' });
+        const kit = await Kit.create({
+            nom: name,
+            materielIds: items.map((item) => item._id),
+            consommableId: consommable._id,
+            papierQuantite: papier,
+            etat: 'pret',
+        });
         return presentKit(kit);
     } catch (err) {
+        if (papier > 0) {
+            await Consommable.updateOne({ _id: consommable._id }, { $inc: { quantite: papier } });
+        }
         if (err && err.code === 11000) throw new MaterielError('Cet identifiant de kit existe déjà.');
         throw err;
     }
@@ -428,6 +546,10 @@ module.exports = {
     MaterielError,
     list,
     create,
+    creerLot,
+    listConsommables,
+    entrerConsommable,
+    ajusterConsommable,
     importer,
     assignLot,
     listKits,

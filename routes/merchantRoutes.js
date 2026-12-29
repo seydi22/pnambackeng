@@ -356,7 +356,11 @@ router.get(
     [authMiddleware, roleMiddleware(['admin'])],
     async (req, res) => {
         try {
-            const { statut, search, agentId, sortBy, sortOrder } = req.query;
+            const statut = typeof req.query.statut === 'string' ? req.query.statut : '';
+            const search = typeof req.query.search === 'string' ? req.query.search : '';
+            const agentId = typeof req.query.agentId === 'string' ? req.query.agentId : '';
+            const sortBy = typeof req.query.sortBy === 'string' ? req.query.sortBy : '';
+            const sortOrder = typeof req.query.sortOrder === 'string' ? req.query.sortOrder : '';
 
             const page = Math.max(1, parseInt(req.query.page, 10) || 1);
             const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
@@ -1360,7 +1364,8 @@ router.get(
             const actor = await terrain.loadActor(req.user.id);
             const agentIds = actor ? await terrain.recruiterIdsForScope(actor) : [];
 
-            const { statut, search } = req.query;
+            const statut = typeof req.query.statut === 'string' ? req.query.statut : '';
+            const search = typeof req.query.search === 'string' ? req.query.search : '';
             const filter = { agentRecruteurId: { $in: agentIds } };
 
             if (statut && statut !== 'Tous') {

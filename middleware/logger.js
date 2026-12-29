@@ -56,7 +56,9 @@ function describeAction(method, path) {
     if (method === 'POST' && path === '/api/tournees/fin') return 'Fin de tournée';
     if (method === 'POST' && path === '/api/materiels') return 'Création de matériel';
     if (method === 'POST' && path === '/api/materiels/entree-lot') return 'Entrée en stock par lot';
-    if (method === 'POST' && path === '/api/materiels/consommables/entree') return 'Entrée de papier';
+    if (method === 'POST' && path === '/api/materiels/catalogue') return 'Ajout au catalogue matériel';
+    if (method === 'POST' && path === '/api/materiels/consommables') return 'Création d’un consommable';
+    if (method === 'POST' && path === '/api/materiels/consommables/entree') return 'Entrée de consommable';
     if (method === 'POST' && path === '/api/materiels/consommables/ajustement') return 'Ajustement de papier';
     if (method === 'POST' && path === '/api/materiels/import') return 'Import de matériel';
     if (method === 'POST' && path === '/api/materiels/lot') return 'Affectation de matériel';

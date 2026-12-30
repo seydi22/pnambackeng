@@ -25,9 +25,35 @@ describe('Protection des connexions', () => {
         loginRateLimit.resetLoginGuardsForTests();
     });
 
-    it('bloque apres trop d echecs globaux, meme derriere une adresse privee', () => {
+    it('ne bloque pas tous les visiteurs derriere la passerelle', () => {
         const req = { ip: '172.16.0.250', body: { matricule: 'ADMIN' } };
-        for (let i = 0; i < 40; i += 1) {
+        for (let i = 0; i < 500; i += 1) {
+            loginRateLimit.recordLoginFailure(req);
+            loginRateLimit.recordUnknownFailure(`inconnu${i}`);
+        }
+        let nextCalled = false;
+        loginRateLimit(req, mockRes(), () => { nextCalled = true; });
+        expect(nextCalled).to.equal(true);
+    });
+
+    it('verrouille un matricule inconnu comme un vrai compte', () => {
+        for (let i = 0; i < 5; i += 1) loginRateLimit.recordUnknownFailure('admin');
+        expect(loginRateLimit.isUnknownLocked('admin')).to.equal(true);
+        expect(loginRateLimit.isUnknownLocked('autre')).to.equal(false);
+    });
+
+    it('limite les essais simultanes sur un compte', () => {
+        const agent = { _id: 'a1', failedLoginCount: 3 };
+        const first = loginRateLimit.beginAttempt(agent);
+        expect(loginRateLimit.beginAttempt(agent)).to.be.a('function');
+        expect(loginRateLimit.beginAttempt(agent)).to.equal(null);
+        first();
+        expect(loginRateLimit.beginAttempt(agent)).to.be.a('function');
+    });
+
+    it('bloque une adresse publique apres trop d echecs', () => {
+        const req = { ip: '203.0.113.7', body: { matricule: 'ADMIN' } };
+        for (let i = 0; i < 20; i += 1) {
             loginRateLimit.recordLoginFailure(req);
         }
         const res = mockRes();

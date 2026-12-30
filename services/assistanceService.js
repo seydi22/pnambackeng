@@ -101,8 +101,13 @@ async function imageDe(fichier) {
         throw new AssistanceError('Photo acceptée : JPEG, PNG ou WebP.');
     }
     if (fichier.size > 5 * 1024 * 1024) throw new AssistanceError('Photo trop lourde (5 Mo maximum).');
-    const sortie = `assistance_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.jpg`;
-    const contenu = await sharp(fichier.buffer).rotate().jpeg({ quality: 80 }).toBuffer();
+    const sortie = `assistance_${Date.now()}_${crypto.randomBytes(16).toString('hex')}.jpg`;
+    let contenu;
+    try {
+        contenu = await sharp(fichier.buffer).rotate().jpeg({ quality: 80 }).toBuffer();
+    } catch (err) {
+        throw new AssistanceError('Cette photo est illisible.');
+    }
     return ecrireFichier(sortie, contenu);
 }
 
@@ -115,7 +120,7 @@ function vocalDe(fichier, secondes) {
     if (fichier.size > VOCAL_MAX_OCTETS) throw new AssistanceError('Vocal trop lourd.');
     const duree = Math.round(Number(secondes) || 0);
     if (duree > VOCAL_MAX_SECONDES) throw new AssistanceError('Le vocal dure une minute au maximum.');
-    const sortie = `assistance_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${ext}`;
+    const sortie = `assistance_${Date.now()}_${crypto.randomBytes(16).toString('hex')}${ext}`;
     return { fichier: ecrireFichier(sortie, fichier.buffer), secondes: Math.max(0, duree) };
 }
 
@@ -144,14 +149,6 @@ async function publier({ agent, auteur, auteurId, texte, image, vocal, vocalSeco
     else conversation.nonLuAgent += 1;
     await conversation.save();
     return { conversation, message: presenterMessage(message) };
-}
-
-async function suivre(matricule) {
-    const agent = await agentTerrain(matricule);
-    if (!agent) throw new AssistanceError('Matricule introuvable.', 404);
-    const conversation = await AssistanceConversation.findOne({ agentId: agent._id });
-    if (!conversation || !conversation.dernierMessageAt) return { messages: [] };
-    return { messages: await fil(conversation, false) };
 }
 
 async function fil(conversation, pourPortail) {
@@ -248,7 +245,6 @@ module.exports = {
     conversationDe,
     publier,
     fil,
-    suivre,
     lister,
     ouvrir,
     repondre,

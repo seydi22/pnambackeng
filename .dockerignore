@@ -9,6 +9,8 @@ docker-compose.yml
 
 # Variables d'environnement locales (Très important pour la sécurité)
 .env
+.env.*
+*.bak
 
 # Métadonnées Git
 .git

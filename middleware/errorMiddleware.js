@@ -24,11 +24,16 @@ const errorHandler = (err, req, res, next) => {
         });
     }
 
+    if (err instanceof require('multer').MulterError) {
+        return res.status(400).json({ message: 'Envoi de fichier invalide.' });
+    }
+
     const statusCode = err.statusCode || (res.statusCode === 200 ? 500 : res.statusCode);
     res.status(statusCode);
+    const hidden = process.env.NODE_ENV === 'production' && statusCode >= 500;
 
     res.json({
-        message: err.message,
+        message: hidden ? 'Erreur du serveur.' : err.message,
         stack: process.env.NODE_ENV === 'production' ? null : err.stack,
     });
 };

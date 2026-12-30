@@ -1,5 +1,6 @@
 const Merchant = require('../models/Merchant');
 const asyncHandler = require('express-async-handler');
+const { assertRealImage, removeUploadedFiles } = require('../utils/enrollmentPhotos');
 const { isMerchantLocked, STATUT_CREE, STATUT_LIVRE } = require('../utils/merchantStatus');
 
 // @desc    Confirm QR code delivery, upload photos, and update merchant status
@@ -37,6 +38,14 @@ const deliverMerchant = asyncHandler(async (req, res) => {
 
     if (!qrCodePhotoUrl) {
         return res.status(400).json({ msg: 'La photo du QR code est obligatoire.' });
+    }
+
+    try {
+        await assertRealImage(req.files['qrCodePhoto'][0], 'La photo du QR code');
+        if (paymentTestPhotoUrl) await assertRealImage(req.files['paymentTestPhoto'][0], 'La photo du test de paiement');
+    } catch (photoErr) {
+        removeUploadedFiles(req.files);
+        return res.status(photoErr.statusCode || 400).json({ msg: photoErr.message });
     }
 
     merchant.statut = STATUT_LIVRE;

@@ -16,8 +16,7 @@ const tentatives = new Map();
 function limite(plafond, type) {
     return function limiteRequete(req, res, next) {
     const maintenant = Date.now();
-    const matricule = String((req.body && req.body.matricule) || req.query.matricule || '').trim().toLowerCase();
-    const cle = `${type}::${req.ip || 'ip'}::${matricule || 'sans'}`;
+    const cle = `${type}::${req.user.id}`;
     const entree = tentatives.get(cle);
     if (!entree || maintenant - entree.debut >= FENETRE) {
         tentatives.set(cle, { debut: maintenant, nombre: 1 });
@@ -43,29 +42,17 @@ function contenu(req) {
 
 function envoyer(erreur, res) {
     const statut = erreur.statusCode || (erreur.code === 'LIMIT_FILE_SIZE' ? 400 : 500);
-    const msg = erreur.code === 'LIMIT_FILE_SIZE' ? 'Fichier trop lourd (5 Mo maximum).' : (erreur.message || 'Erreur du serveur.');
+    const msg = erreur.code === 'LIMIT_FILE_SIZE' ? 'Fichier trop lourd (5 Mo maximum).' : (statut < 500 && erreur.message) || 'Erreur du serveur.';
     if (statut >= 500) console.error(erreur);
     return res.status(statut).json({ msg });
 }
 
-router.get('/suivi', limite(120, 'lecture'), async (req, res) => {
-    try {
-        return res.json(await assistance.suivre(req.query.matricule));
-    } catch (err) {
-        return envoyer(err, res);
-    }
-});
-
-router.post('/signaler', upload.any(), limite(8, 'envoi'), async (req, res) => {
-    try {
-        const agent = await assistance.agentTerrain(req.body && req.body.matricule);
-        if (!agent) return res.status(404).json({ msg: 'Matricule introuvable. Vérifiez-le, ou connectez-vous.' });
-        const resultat = await assistance.publier({ agent, auteur: 'agent', ...contenu(req) });
-        return res.status(201).json({ msg: 'Message envoyé. La réponse s’affichera ici.', message: resultat.message });
-    } catch (err) {
-        return envoyer(err, res);
-    }
-});
+// Anciennes routes publiques : réponse fixe pour les versions précédentes de l'application.
+function connexionRequise(_req, res) {
+    res.status(401).json({ msg: 'Connectez-vous pour utiliser l’assistance. Si vous ne pouvez pas vous connecter, contactez votre superviseur.' });
+}
+router.get('/suivi', connexionRequise);
+router.post('/signaler', connexionRequise);
 
 router.get('/moi/resume', authMiddleware, roleMiddleware(assistance.ROLES_TERRAIN), async (req, res) => {
     try {
@@ -90,7 +77,7 @@ router.get('/moi', authMiddleware, roleMiddleware(assistance.ROLES_TERRAIN), asy
     }
 });
 
-router.post('/moi', authMiddleware, roleMiddleware(assistance.ROLES_TERRAIN), upload.any(), async (req, res) => {
+router.post('/moi', authMiddleware, roleMiddleware(assistance.ROLES_TERRAIN), limite(20, 'envoi'), upload.any(), async (req, res) => {
     try {
         const agent = await assistance.agentTerrain(req.user.matricule);
         if (!agent) return res.status(403).json({ msg: 'Assistance réservée aux comptes terrain.' });

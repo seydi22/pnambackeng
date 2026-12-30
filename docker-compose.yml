@@ -16,7 +16,8 @@ services:
       NODE_ENV: production
       UPLOAD_DIR: /data/uploads
     ports:
-      - "5000:5000"
+      # Accessible seulement depuis cette machine ; nginx passe par le reseau Docker.
+      - "127.0.0.1:5000:5000"
     volumes:
       - ./uploads:/data/uploads
     healthcheck:

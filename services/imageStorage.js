@@ -64,7 +64,7 @@ function diskEngine() {
                 return cb(err);
             }
             const prefix = FIELD_PREFIX[file.fieldname] || 'fichier';
-            const filename = `${prefix}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}${extensionFor(file)}`;
+            const filename = `${prefix}_${Date.now()}_${crypto.randomBytes(16).toString('hex')}${extensionFor(file)}`;
             const full = path.join(dir, filename);
             const out = fs.createWriteStream(full);
             file.stream.pipe(out);

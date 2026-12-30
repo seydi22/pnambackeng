@@ -16,6 +16,7 @@ const exportRoutes = require('./routes/exportRoutes');
 const appRoutes = require('./routes/appRoutes');
 const { errorHandler } = require('./middleware/errorMiddleware');
 const logMiddleware = require('./middleware/logger');
+const { protectedUploads, signJsonReplacer } = require('./middleware/uploadAccess');
 
 if (!process.env.MONGO_URI) {
     console.error('Erreur: MONGO_URI n\'est pas definie.');
@@ -101,12 +102,14 @@ if (images.storageMode() === 'disk') {
     console.log('Images : Cloudinary');
 }
 
-app.use('/uploads', express.static(images.uploadDirectory(), {
-    index: false,
-    dotfiles: 'deny',
-    fallthrough: true,
-    maxAge: '7d',
-}));
+app.use((req, _res, next) => {
+    if (req.body === undefined) req.body = {};
+    next();
+});
+
+// Les liens /uploads renvoyes par l'API sont signes et temporaires.
+app.set('json replacer', signJsonReplacer);
+app.use('/uploads', protectedUploads(images.uploadDirectory()));
 
 app.use('/api/agents', agentRoutes);
 app.use('/api/merchants', merchantRoutes);
@@ -136,11 +139,7 @@ app.get('/api/suivi/export', (req, res) => {
 
 app.get('/api/health', (_req, res) => {
     const db = mongoose.connection.readyState === 1;
-    res.status(db ? 200 : 503).json({
-        ok: db,
-        mongo: db ? 'connecte' : 'indisponible',
-        stockage: images.storageMode(),
-    });
+    res.status(db ? 200 : 503).json({ ok: db });
 });
 
 app.get('/', (req, res) => {

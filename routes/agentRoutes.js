@@ -92,30 +92,46 @@ router.post('/register', authMiddleware, roleMiddleware(['admin']), async (req, 
 
 router.post('/login', loginRateLimit, async (req, res) => {
     try {
-        const matricule = typeof req.body.matricule === 'string' ? req.body.matricule.trim() : '';
-        const motDePasse = typeof req.body.motDePasse === 'string' ? req.body.motDePasse : '';
+        const body = req.body || {};
+        const matricule = typeof body.matricule === 'string' ? body.matricule.trim() : '';
+        const motDePasse = typeof body.motDePasse === 'string' ? body.motDePasse : '';
 
         if (!matricule || !motDePasse) {
             return res.status(400).json({ msg: 'Matricule et mot de passe requis.' });
         }
-
-        const agent = await Agent.findOne({ matricule }).select('+motDePasse');
-
-        if (!agent) {
+        if (matricule.length > 100 || motDePasse.length > 200) {
             loginRateLimit.recordLoginFailure(req);
             return res.status(401).json({ msg: 'Identifiants invalides.' });
         }
 
-        if (loginRateLimit.isAccountLocked(agent)) {
+        const agent = await Agent.findOne({ matricule }).select('+motDePasse');
+        const lockSeconds = loginRateLimit.LOCK_MS / 1000;
+
+        if (!agent) {
             loginRateLimit.recordLoginFailure(req);
-            return res.status(429).json({ msg: 'Trop de tentatives de connexion. Reessayez plus tard.' });
+            if (loginRateLimit.isUnknownLocked(matricule)) return loginRateLimit.tooMany(res, lockSeconds);
+            loginRateLimit.recordUnknownFailure(matricule);
+            return res.status(401).json({ msg: 'Identifiants invalides.' });
         }
 
-        const isMatch = await agent.matchPassword(motDePasse);
+        const endAttempt = loginRateLimit.isAccountLocked(agent) ? null : loginRateLimit.beginAttempt(agent);
+        if (!endAttempt) {
+            loginRateLimit.recordLoginFailure(req);
+            return loginRateLimit.tooMany(res, lockSeconds);
+        }
+
+        let isMatch;
+        try {
+            isMatch = await agent.matchPassword(motDePasse);
+            if (!isMatch) {
+                loginRateLimit.recordLoginFailure(req);
+                await loginRateLimit.registerAccountFailure(agent);
+            }
+        } finally {
+            endAttempt();
+        }
 
         if (!isMatch) {
-            loginRateLimit.recordLoginFailure(req);
-            await loginRateLimit.registerAccountFailure(agent);
             return res.status(401).json({ msg: 'Identifiants invalides.' });
         }
 
@@ -132,7 +148,7 @@ router.post('/login', loginRateLimit, async (req, res) => {
 
         if (agent.role === 'aam') {
             agent.sessionStamp = crypto.randomBytes(16).toString('hex');
-            await agent.save();
+            await Agent.updateOne({ _id: agent._id }, { $set: { sessionStamp: agent.sessionStamp } });
         }
 
         const payload = {
@@ -177,7 +193,7 @@ router.post('/login', loginRateLimit, async (req, res) => {
 
     } catch (err) {
         console.error('Erreur login:', err.message);
-        res.status(500).send('Erreur du serveur.');
+        res.status(500).json({ msg: 'Erreur du serveur.' });
     }
 });
 // Route pour obtenir la performance de tous les agents (réservée aux superviseurs et admins)

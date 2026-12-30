@@ -270,7 +270,7 @@ const logMiddleware = async (req, res, next) => {
             role = req.user.role || '';
         } else if (token) {
             try {
-                const decoded = jwt.verify(token, process.env.JWT_SECRET);
+                const decoded = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
                 if (decoded && decoded.user) {
                     matricule = decoded.user.matricule || matricule;
                     role = decoded.user.role || '';
@@ -282,7 +282,8 @@ const logMiddleware = async (req, res, next) => {
         }
 
         if (req.method === 'POST' && path === '/api/agents/login') {
-            const attempted = req.body && req.body.matricule ? String(req.body.matricule).trim() : '';
+            const raw = req.body && req.body.matricule;
+            const attempted = typeof raw === 'string' ? raw.trim().slice(0, 100) : (raw ? '[valeur invalide]' : '');
             if (attempted) {
                 matricule = attempted;
                 try {

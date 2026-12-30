@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const Agent = require('../models/Agent');
+const mfa = require('./mfaService');
 const { HABILITATIONS, sanitize } = require('../utils/habilitations');
 const { assertPasswordPolicy } = require('../utils/passwordPolicy');
 
@@ -25,6 +26,7 @@ function present(agent) {
         nom: agent.nom || '',
         prenom: agent.prenom || '',
         actif: agent.actif !== false,
+        mfaActive: Boolean(agent.mfaEnabledAt),
         habilitations: agent.habilitations || [],
     };
 }
@@ -84,6 +86,7 @@ function presentLogisticien(agent) {
         nom: agent.nom || '',
         prenom: agent.prenom || '',
         actif: agent.actif !== false,
+        mfaActive: Boolean(agent.mfaEnabledAt),
     };
 }
 
@@ -128,8 +131,15 @@ async function updateLogisticien(id, { nom, prenom, motDePasse, actif }) {
     return presentLogisticien(agent);
 }
 
+async function resetMfa(id) {
+    const agent = await mfa.reset({ _id: id, role: { $in: ['backoffice', 'logisticien'] } });
+    if (!agent) throw new PortalError('Compte introuvable.', 404);
+    return { msg: 'Double authentification réinitialisée.' };
+}
+
 module.exports = {
     PortalError,
+    resetMfa,
     list,
     create,
     update,

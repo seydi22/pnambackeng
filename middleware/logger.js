@@ -35,7 +35,8 @@ function clip(value, max) {
 }
 
 function describeAction(method, path) {
-    if (method === 'POST' && path === '/api/agents/login') return 'Connexion';
+    if (method === 'POST' && (path === '/api/agents/login' || path === '/api/agents/login/mfa')) return 'Connexion';
+    if (method === 'POST' && /^\/api\/portal-users\/[a-fA-F0-9]{24}\/reset-mfa$/.test(path)) return 'Réinitialisation de la double authentification';
     if (method === 'POST' && (path === '/api/agents/register' || path === '/api/agents')) return 'Création de compte';
     if (method === 'PUT' && path === '/api/agents/change-password') return 'Changement de mot de passe';
     if (method === 'PUT' && path === '/api/agents/me/moov-msisdn') return 'Numéro Moov Money';
@@ -185,7 +186,8 @@ async function contextFor(method, path, status, req) {
         return { cible: nom, detail: [holder, zone].filter(Boolean).join(' · ') };
     }
 
-    const userId = idAfter(path, '/api/organization/users/') || idAfter(path, '/api/agents/');
+    const userId = idAfter(path, '/api/organization/users/') || idAfter(path, '/api/agents/')
+        || (path.endsWith('/reset-mfa') ? idAfter(path, '/api/portal-users/') : null);
     if (userId && path !== '/api/agents/login') {
         const account = await Agent.findById(userId).select('matricule role nom prenom actif');
         if (!account) return { cibleId: userId };
@@ -256,7 +258,7 @@ const logMiddleware = async (req, res, next) => {
     onFinished(res, async () => {
         try {
         const path = String(req.originalUrl || '').split('?')[0];
-        const action = describeAction(req.method, path);
+        const action = req.auditAction || describeAction(req.method, path);
         if (!action) return;
 
         const status = res.statusCode;
@@ -326,7 +328,7 @@ const logMiddleware = async (req, res, next) => {
             detail = snapshot.detail || '';
         }
 
-        if (status >= 400 && req.auditMessage) {
+        if (status >= 400 && req.auditMessage && !req.auditAction) {
             detail = detail ? `${detail} · ${req.auditMessage}` : req.auditMessage;
         }
         detail = clip(detail, 400);
@@ -337,7 +339,7 @@ const logMiddleware = async (req, res, next) => {
                 role,
                 acteur,
                 action,
-                outcome: status >= 400 ? 'echec' : 'succes',
+                outcome: status >= 400 && !req.auditAction ? 'echec' : 'succes',
                 statusCode: status,
                 cible,
                 cibleId,

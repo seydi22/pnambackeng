@@ -46,6 +46,18 @@ const agentSchema = new mongoose.Schema({
     },
     /** Identifiant de la session active du compte equipe. Une nouvelle connexion remplace la precedente. */
     sessionStamp: { type: String },
+    /** Double authentification des comptes du portail. */
+    mfaEnabledAt: { type: Date, default: null },
+    mfa: {
+        type: new Schema({
+            secret: String,
+            lastStep: { type: Number, default: 0 },
+            recovery: [String],
+            failures: { type: Number, default: 0 },
+            lockUntil: { type: Date, default: null },
+        }, { _id: false }),
+        select: false,
+    },
     dateCreation: {
         type: Date,
         default: Date.now,

@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const xlsx = require('xlsx');
 const { STATUT_CREE } = require('../utils/merchantStatus');
 const loginRateLimit = require('../middleware/loginRateLimit');
+const mfa = require('../services/mfaService');
 const { normalizeMoovMsisdn, isValidMoovMsisdn } = require('../utils/normalizeMsisdn');
 const { isFieldSupervisor, FIELD_AGENT_ROLES } = require('../utils/roles');
 const { assertPasswordPolicy } = require('../utils/passwordPolicy');
@@ -90,6 +91,41 @@ router.post('/register', authMiddleware, roleMiddleware(['admin']), async (req, 
     res.status(201).json({ msg: 'Agent enregistré avec succès', agent: sanitizeAgent(agent) });
 });
 
+function openSession(agent, mfaVerified = false) {
+    const payload = {
+        user: {
+            id: agent.id,
+            role: agent.role,
+            affiliation: agent.affiliation,
+            matricule: agent.matricule,
+            tokenVersion: agent.tokenVersion || 0,
+            ...(agent.role === 'aam' ? { sessionStamp: agent.sessionStamp } : {}),
+            ...(mfaVerified ? { mfa: true } : {}),
+        }
+    };
+
+    const expiresInSeconds = 3600;
+    return {
+        token: jwt.sign(payload, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: expiresInSeconds }),
+        agent: {
+            id: agent.id,
+            matricule: agent.matricule,
+            role: agent.role,
+            affiliation: agent.affiliation,
+            moovMoneyMsisdn: agent.moovMoneyMsisdn || null,
+            habilitations: agent.role === 'backoffice' ? (agent.habilitations || []) : [],
+        },
+        requiresMoovMsisdn: false,
+        expiresIn: Math.floor(Date.now() / 1000) + expiresInSeconds,
+    };
+}
+
+function loginError(res, err) {
+    if (err instanceof mfa.MfaError) return res.status(err.statusCode).json({ msg: err.message, code: err.code });
+    console.error('Erreur login:', err.message);
+    return res.status(500).json({ msg: 'Erreur du serveur.' });
+}
+
 router.post('/login', loginRateLimit, async (req, res) => {
     try {
         const body = req.body || {};
@@ -146,54 +182,37 @@ router.post('/login', loginRateLimit, async (req, res) => {
             return res.status(500).json({ msg: 'Erreur du serveur.' });
         }
 
+        if (mfa.isRequired(agent.role)) {
+            const challenge = await mfa.startChallenge(agent);
+            req.auditAction = 'Mot de passe accepté, code attendu';
+            res.setHeader('Cache-Control', 'no-store');
+            // 403 : les anciennes applications affichent le message au lieu d'attendre un jeton.
+            return res.status(403).json(challenge);
+        }
+
         if (agent.role === 'aam') {
             agent.sessionStamp = crypto.randomBytes(16).toString('hex');
             await Agent.updateOne({ _id: agent._id }, { $set: { sessionStamp: agent.sessionStamp } });
         }
 
-        const payload = {
-            user: {
-                id: agent.id,
-                role: agent.role,
-                affiliation: agent.affiliation,
-                matricule: agent.matricule,
-                tokenVersion: agent.tokenVersion || 0,
-                ...(agent.role === 'aam' ? { sessionStamp: agent.sessionStamp } : {}),
-            }
-        };
-
-        const expiresInSeconds = 3600;
-        const expirationTime = Math.floor(Date.now() / 1000) + expiresInSeconds;
-
-        jwt.sign(
-            payload,
-            process.env.JWT_SECRET,
-            { expiresIn: expiresInSeconds },
-            (err, token) => {
-                if (err) {
-                    console.error('Erreur JWT.sign:', err.message);
-                    return res.status(500).json({ msg: 'Erreur du serveur.' });
-                }
-
-                res.json({
-                    token,
-                    agent: {
-                        id: agent.id,
-                        matricule: agent.matricule,
-                        role: agent.role,
-                        affiliation: agent.affiliation,
-                        moovMoneyMsisdn: agent.moovMoneyMsisdn || null,
-                        habilitations: agent.role === 'backoffice' ? (agent.habilitations || []) : [],
-                    },
-                    requiresMoovMsisdn: false,
-                    expiresIn: expirationTime,
-                });
-            }
-        );
-
+        return res.json(openSession(agent));
     } catch (err) {
-        console.error('Erreur login:', err.message);
-        res.status(500).json({ msg: 'Erreur du serveur.' });
+        return loginError(res, err);
+    }
+});
+
+router.post('/login/mfa', loginRateLimit, async (req, res) => {
+    try {
+        const body = req.body || {};
+        const { agent, recoveryCodes } = await mfa.finishChallenge(body.challenge, body.code, (account) => {
+            req.user = { id: account.id, matricule: account.matricule, role: account.role };
+        });
+        if (recoveryCodes) req.auditAction = 'Activation de la double authentification';
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json({ ...openSession(agent, true), ...(recoveryCodes ? { recoveryCodes } : {}) });
+    } catch (err) {
+        if (err instanceof mfa.MfaError) loginRateLimit.recordLoginFailure(req);
+        return loginError(res, err);
     }
 });
 // Route pour obtenir la performance de tous les agents (réservée aux superviseurs et admins)

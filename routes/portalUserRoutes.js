@@ -60,4 +60,12 @@ router.put('/:id', ...central, async (req, res) => {
     }
 });
 
+router.post('/:id/reset-mfa', ...central, async (req, res) => {
+    try {
+        res.json(await portal.resetMfa(req.params.id));
+    } catch (err) {
+        handleError(res, err);
+    }
+});
+
 module.exports = router;

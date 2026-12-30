@@ -30,6 +30,7 @@
     "multer": "^2.0.2",
     "multer-storage-cloudinary": "^4.0.0",
     "on-finished": "^2.4.1",
+    "qrcode": "^1.5.4",
     "sharp": "^0.35.5",
     "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.1",

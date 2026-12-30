@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const Agent = require('../models/Agent');
+const { isRequired } = require('../services/mfaService');
 
 function extractToken(req) {
     const headerToken = req.header('x-auth-token');
@@ -29,6 +30,11 @@ module.exports = async function (req, res, next) {
             return res.status(401).json({ msg: 'Compte desactive.', code: 'session_replaced' });
         }
         if ((req.user.tokenVersion || 0) !== (agent.tokenVersion || 0)) {
+            return res.status(401).json({ msg: 'Session expiree. Reconnectez-vous.', code: 'session_replaced' });
+        }
+
+        // Refuse aussi les sessions du portail ouvertes avant la double authentification.
+        if ((isRequired(agent.role) || isRequired(req.user.role)) && req.user.mfa !== true) {
             return res.status(401).json({ msg: 'Session expiree. Reconnectez-vous.', code: 'session_replaced' });
         }
 
